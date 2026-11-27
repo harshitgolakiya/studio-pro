@@ -12,7 +12,7 @@ from settings import get_app_data_dir
 from studio_runtime import StagedOutput, check_cancel
 
 PRESETS = {
-    "Web images": {"target_format": "WEBP", "quality": 82, "enable_resize": True, "max_dimension_text": "1920"},
+    "Web images": {"target_format": "WEBP", "quality": 82, "enable_resize": True, "max_dimension_text": "1920", "scale_percent_text": ""},
     "Social square": {"target_format": "JPG", "quality": 90, "enable_resize": True, "max_dimension_text": "1080", "aspect_ratio": "1:1"},
     "Social portrait": {"target_format": "JPG", "quality": 90, "enable_resize": True, "max_dimension_text": "1350", "aspect_ratio": "4:5"},
     "Social story": {"target_format": "JPG", "quality": 90, "enable_resize": True, "max_dimension_text": "1920", "aspect_ratio": "9:16"},
@@ -35,6 +35,8 @@ def validate_profile(profile):
     if not isinstance(profile, dict) or not str(profile.get("project", "")).strip():
         raise ValueError("Enter a project name")
     template = profile.get("naming", "{client}-{project}-{stem}-{index}")
+    if not isinstance(profile.get('brief', ''), str) or len(profile.get('brief', '')) > 10000:
+        raise ValueError('Delivery brief must be text of at most 10000 characters')
     for _, field, specification, conversion in Formatter().parse(template):
         if field is not None and (field not in NAMING_FIELDS or conversion or specification):
             raise ValueError("Naming supports plain {client}, {project}, {stem}, {preset}, {index}, and {date}")

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import customtkinter as ctk
-from ui_scrolling import SmoothScrollableFrame, _dispatch
+from ui_scrolling import SmoothScrollableFrame, StableScrollbar, _dispatch
 
 
 class ScrollingTests(unittest.TestCase):
@@ -32,6 +32,13 @@ class ScrollingTests(unittest.TestCase):
             self.assertEqual(self.root.bind_all('<MouseWheel>'), binding)
             extra.destroy()
         self.assertEqual(set(self.root._shadow_scroll_frames), {frame})
+
+    def test_scrollbar_layout_callback_does_not_redraw_the_same_thumb(self):
+        bar = StableScrollbar(self.root)
+        with patch.object(bar, '_draw', side_effect=lambda: bar.set(.2, .8)) as draw:
+            bar.set(.2, .8)
+        self.assertEqual(draw.call_count, 1)
+        self.assertEqual(bar.get(), (.2, .8))
 
     def test_nested_panel_receives_wheel_and_textbox_keeps_own_scroll(self):
         outer = SmoothScrollableFrame(self.root)

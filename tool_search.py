@@ -6,6 +6,7 @@ import unicodedata
 
 ALIASES = {
     'convert-image': 'compress image|make image smaller|shrink photo|resize picture|change image format|watermark photo|jpeg png webp',
+    'qr-generate': 'qr code|make qr|create qr|url qr|link qr|text qr|barcode square',
     'convert-video': 'make video smaller|shrink video|compress mp4|reduce video size|change video format',
     'convert-audio': 'convert mp3|wav to mp3|change audio format|export mp3',
     'convert-document': 'word to pdf|docx to pdf|export document|document conversion',

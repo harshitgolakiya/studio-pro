@@ -19,8 +19,13 @@ class CampaignUiTests(unittest.TestCase):
                 source=Path(td)/'design.png';Image.new('RGB',(300,250),'navy').save(source)
                 panel=dialog.panels['Projects'];panel.variables['project'].set('Campaign');panel.variables['client'].set('Agency')
                 panel.variables['export_set'].set('Social image set');panel.sources=[source];panel.package.set(False)
+                panel.brief.set('Campaign launch with three approved crops')
+                panel.max_total_mb.set('15');panel.enforce_limits.set(True)
                 panel.preview();self.assertIn('3 exports',panel.report.cget('text'));self.assertIn('social-story/',panel.report.cget('text'))
                 panel.save();panel.load_selected(next(iter(panel.labels)));self.assertEqual(panel.variables['export_set'].get(),'Social image set')
+                self.assertEqual(panel.brief.get(),'Campaign launch with three approved crops')
+                self.assertEqual(float(panel.max_total_mb.get()),15)
+                self.assertTrue(panel.enforce_limits.get())
                 panel.run();deadline=time.monotonic()+15
                 while dialog._busy and time.monotonic()<deadline:root.update();time.sleep(.02)
                 self.assertFalse(dialog._busy);self.assertIn('3/3 exported',panel.report.cget('text'))

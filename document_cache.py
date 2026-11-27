@@ -15,13 +15,32 @@ _profiles = {}
 _warm_started = False
 
 
+def _sweep_stale_profiles(folder):
+    """Remove preview profiles left by earlier sessions (best effort, silent).
+
+    LibreOffice keeps a few files open until it exits, so deleting the profile
+    at interpreter shutdown used to fail and was logged as an application
+    error. Each start now clears what the previous run could not.
+    """
+    import shutil
+    live = {Path(p.name).resolve() for p in _profiles.values()}
+    for stale in folder.glob('preview-engine-*'):
+        if stale.resolve() in live:
+            continue
+        shutil.rmtree(stale, ignore_errors=True)
+
+
 def _profile(folder):
     # One profile per app process/cache root. Preview work uses _lock, while
     # exporters retain their isolated profiles and other app instances get
     # different temporary directories.
     key=str(folder.resolve())
     if key not in _profiles or not Path(_profiles[key].name).exists():
-        _profiles[key]=tempfile.TemporaryDirectory(prefix='preview-engine-',dir=folder)
+        if not _profiles:
+            _sweep_stale_profiles(folder)
+        # ignore_cleanup_errors: files LibreOffice still holds at exit must not
+        # surface as an "uncaught application exception" in the log.
+        _profiles[key]=tempfile.TemporaryDirectory(prefix='preview-engine-',dir=folder,ignore_cleanup_errors=True)
     return Path(_profiles[key].name)/'profile'
 
 

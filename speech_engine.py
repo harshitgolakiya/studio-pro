@@ -301,7 +301,8 @@ def synthesize_speech(text: str, destination: Path, voice_path: Path | None = No
     voice_path = Path(voice_path) if voice_path else default_voice()
     from natural_speech import voice_ready, synthesize_kokoro, speech_chunks
     if voice_path is None or not voice_ready(voice_path):
-        raise RuntimeError("Voice model missing. Run setup_studio.ps1 or select a Piper .onnx voice with its .onnx.json configuration.")
+        raise RuntimeError("Voice model missing or incomplete. Install a voice in Studio Tools → Voices / models, "
+                           "or select a Piper .onnx voice with its .onnx.json configuration.")
     destination.parent.mkdir(parents=True, exist_ok=True)
     reservations: set[Path] = set()
     output = reserve_output_path(destination, overwrite, reservations)
@@ -313,7 +314,10 @@ def synthesize_speech(text: str, destination: Path, voice_path: Path | None = No
                 if voice_path.name.endswith('.voice.json'):
                     synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress)
                 else:
-                    from piper import PiperVoice, SynthesisConfig
+                    try:
+                        from piper import PiperVoice, SynthesisConfig
+                    except ImportError as exc:
+                        raise RuntimeError('The Piper speech engine is missing. Install requirements-studio.txt, then reopen the app.') from exc
                     voice = PiperVoice.load(voice_path)
                     # Bound each synthesis call so cancellation is checked during long scripts.
                     chunks = speech_chunks(text)

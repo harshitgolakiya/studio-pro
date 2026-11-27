@@ -8,7 +8,7 @@ from agency_projects import validate_profile
 from settings import get_app_data_dir
 from studio_runtime import StagedOutput
 
-TEMPLATE_FIELDS = ('client', 'colors', 'fonts', 'logo', 'watermark', 'naming', 'preset', 'export_set', 'settings', 'delivery_rules')
+TEMPLATE_FIELDS = ('client', 'colors', 'fonts', 'logo', 'watermark', 'naming', 'preset', 'export_set', 'settings', 'delivery_rules', 'brief')
 
 
 def templates_dir():

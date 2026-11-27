@@ -306,5 +306,34 @@
       "size": 13,
       "weight": "normal"
     }
+  },
+  "CTkSwitch": {
+    "corner_radius": 1000,
+    "border_width": 3,
+    "button_length": 0,
+    "fg_color": [
+      "#DDDDE7",
+      "#33333E"
+    ],
+    "progress_color": [
+      "#7561D4",
+      "#7561D4"
+    ],
+    "button_color": [
+      "#FFFFFF",
+      "#F0EFF6"
+    ],
+    "button_hover_color": [
+      "#EEEEF4",
+      "#D5D3E0"
+    ],
+    "text_color": [
+      "#282833",
+      "#F0EFF6"
+    ],
+    "text_color_disabled": [
+      "#777785",
+      "#9493A3"
+    ]
   }
 }

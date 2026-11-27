@@ -59,9 +59,13 @@ Start-Sleep -Milliseconds 500
 
 New-Item -ItemType Directory -Path (Join-Path $project "dist_installer") -Force | Out-Null
 $compiledInstaller = Join-Path $project "dist_installer\Shadow-Media-Studio-Setup.exe"
+$bundleBytes = (Get-ChildItem -LiteralPath (Join-Path $project "dist\Shadow") -Recurse -File | Measure-Object -Property Length -Sum).Sum
+$diskSpanning = if ($bundleBytes -gt 3GB) { "yes" } else { "no" }
+$compression = if ($diskSpanning -eq "yes") { "none" } else { "lzma2" }
+$solidCompression = if ($diskSpanning -eq "yes") { "no" } else { "yes" }
 $innoSucceeded = $false
 for ($attempt = 1; $attempt -le 3; $attempt++) {
-    & $iscc /O"dist_installer" installer.iss
+    & $iscc "/DMyAppDiskSpanning=$diskSpanning" "/DMyAppCompression=$compression" "/DMyAppSolidCompression=$solidCompression" /O"dist_installer" installer.iss
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $compiledInstaller)) {
         $innoSucceeded = $true
         break
@@ -75,7 +79,8 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
 if (-not $innoSucceeded) {
     throw "Inno Setup compilation failed."
 }
-Copy-Item -Force $compiledInstaller (Join-Path $project "installer\Shadow-Media-Studio-Setup.exe")
+Get-ChildItem -LiteralPath (Join-Path $project "dist_installer") -File -Filter "Shadow-Media-Studio-Setup*" |
+    Copy-Item -Destination (Join-Path $project "installer") -Force
 Remove-Item -Recurse -Force (Join-Path $project "dist_installer") -ErrorAction SilentlyContinue
 
 # Sign installer executable if signing credentials are provided

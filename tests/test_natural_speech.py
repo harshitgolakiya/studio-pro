@@ -31,6 +31,9 @@ class NaturalSpeechTests(unittest.TestCase):
                 self.assertEqual(len(list((target/'voices').glob('*.voice.json'))),4)
                 marker=target/'voices'/'af_heart.voice.json'
                 self.assertTrue(voice_ready(marker))
+                (target/'model.onnx').write_bytes(b'')
+                self.assertFalse(voice_ready(marker))
+                (target/'model.onnx').write_bytes(b'fixture')
                 marker.write_text('{broken')
                 self.assertFalse(voice_ready(marker))
 

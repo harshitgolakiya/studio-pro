@@ -7,6 +7,17 @@ import weakref
 import customtkinter as ctk
 
 _OriginalScrollableFrame = ctk.CTkScrollableFrame
+_OriginalScrollbar = ctk.CTkScrollbar
+
+
+class StableScrollbar(_OriginalScrollbar):
+    def set(self, start_value, end_value):
+        # CTk's redraw flushes idle geometry, which can call set again with
+        # the same fractions. Avoid recursively redrawing an unchanged thumb.
+        start, end = float(start_value), float(end_value)
+        if (start, end) == self.get():
+            return
+        super().set(start, end)
 
 
 class SmoothScrollableFrame(_OriginalScrollableFrame):
@@ -115,3 +126,4 @@ def _dispatch(root, event):
 
 def install_scrolling():
     ctk.CTkScrollableFrame = SmoothScrollableFrame
+    ctk.CTkScrollbar = StableScrollbar

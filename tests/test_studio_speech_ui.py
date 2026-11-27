@@ -59,7 +59,7 @@ class SpeechUiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root_dir = Path(temp)
             voice = root_dir / "en_US-amy-medium.onnx"
-            voice.touch()
+            voice.write_bytes(b"test voice fixture")
             Path(str(voice) + ".json").write_text("{}")
             with patch("studio_dialog.available_voices", return_value=[voice]), patch("studio_dialog.default_voice", return_value=voice):
                 _, dialog = self.make_dialog()

@@ -8,7 +8,7 @@ from tool_search import search_tools
 from agency_roles import ROLE_TOOLS
 
 SECTIONS = {
-    'Images': ('Resize, convert and watermark', {'convert-image', 'optimize', 'plugin-codec', 'plugin-process', 'print-cmyk'}),
+    'Images': ('Resize, convert and watermark', {'convert-image', 'optimize', 'face-blur', 'qr-generate', 'plugin-codec', 'plugin-process', 'print-cmyk'}),
     'Video': ('Compress, trim and export', {'convert-video', 'trim'}),
     'Audio': ('Voiceovers, transcripts and cleanup', {'convert-audio', 'transcribe', 'speak', 'audio', 'speech-batch', 'audio-isolate'}),
     'Documents & PDF': ('Convert, edit and manage pages', set()),
@@ -20,7 +20,7 @@ SECTIONS = {
 
 
 COLLECTION_GROUPS = {
-    'Images': [('Convert & optimize', ('convert-image','optimize','preview')), ('Print & plugins', ('print-cmyk','print-import','plugin-codec','plugin-process'))],
+    'Images': [('Convert & optimize', ('convert-image','optimize','face-blur','preview')), ('Create', ('qr-generate',)), ('Print & plugins', ('print-cmyk','print-import','plugin-codec','plugin-process'))],
     'Video': [('Convert & edit', ('convert-video','trim','preview','download')), ('Audio & transcription', ('audio','audio-isolate','transcribe','speech-batch')), ('Subtitles', ('subtitle-edit','subtitle-translate'))],
     'Audio': [('Create & convert', ('speak','convert-audio','audio','preview')), ('Speech & transcripts', ('transcribe','speech-batch','audio-isolate'))],
     'Documents & PDF': [('Convert & edit', ('convert-document','office-edit','office-replace','text-translate','office-properties','office-set-properties')),
@@ -119,6 +119,8 @@ class FileWorkspace:
         self.role = tk.StringVar(master=app, value=role if isinstance(role, str) and role in ROLE_TOOLS else 'All teams')
         self.mode = 'files'
         self.converting = False
+        from quick_compress_ui import QuickCompressionPanel
+        self.quick_compress = QuickCompressionPanel(parent, app, self.refresh)
         self._signature = None
         self._render_signature = None
         self._tool_rows = {}
@@ -176,12 +178,13 @@ class FileWorkspace:
         ctk.CTkLabel(self.home, text='OR START SOMETHING NEW', anchor='w', text_color=('#777785', '#9493A3'),
                      font=ctk.CTkFont(size=10, weight='bold')).grid(row=4, column=0, sticky='w', pady=(28, 12))
         quick = ctk.CTkFrame(self.home, fg_color='transparent');quick.grid(row=5, column=0, sticky='ew')
-        quick.grid_columnconfigure((0, 1, 2), weight=1, uniform='quick')
-        for i, (key, title, copy) in enumerate((('speak', 'Create a voiceover', 'Turn your words into audio'),
+        quick.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform='quick')
+        for i, (key, title, copy) in enumerate((('convert-image', 'Compress images', 'WebP, AVIF, JPEG and PNG'),
+                                              ('speak', 'Create a voiceover', 'Turn your words into audio'),
                                               ('pdf-merge', 'Bring PDFs together', 'One polished document'),
                                               ('transcribe', 'Get the transcript', 'Speech into editable text'))):
             card = ctk.CTkFrame(quick, fg_color=('#ffffff', '#1C1C23'), corner_radius=12)
-            card.grid(row=0, column=i, sticky='ew', padx=(0, 12) if i < 2 else 0)
+            card.grid(row=0, column=i, sticky='ew', padx=(0, 12) if i < 3 else 0)
             tool = next(t for t in self.tools if t.key == key)
             ctk.CTkButton(card, text=title+'  ›', anchor='w', height=42, font=ctk.CTkFont(size=12, weight='bold'),
                           fg_color='transparent', text_color=('#282833', '#eeecf5'), hover_color=('#EEEEF4', '#292932'),
@@ -328,7 +331,7 @@ class FileWorkspace:
         self._sync_navigation()
         if hasattr(self, 'preferences'):self.preferences.grid_remove()
         has_files = bool(self.app.selected_files)
-        for widget in (self.home, self.browser, self.back, self.queue, self.output, self.footer, self.result_card, self.app.settings_tabview):
+        for widget in (self.home, self.browser, self.back, self.queue, self.output, self.footer, self.result_card, self.quick_compress, self.app.settings_tabview):
             widget.grid_remove()
         if self.mode == 'preferences':
             self.preferences.grid(row=0, column=0, sticky='ew')
@@ -350,9 +353,14 @@ class FileWorkspace:
                     self.result_card.grid(row=0, column=0, sticky='ew', padx=32, pady=(24, 18))
                     return
                 self.back.grid(row=2, column=0, sticky='w', padx=32, pady=(0, 8))
-                self.app.settings_tabview.grid(row=3, column=0, sticky='ew', padx=32, pady=(0, 8))
-                self.output.grid(row=4, column=0, sticky='ew', padx=32, pady=(0, 10))
-                self.footer.grid(row=5, column=0, sticky='ew', padx=32, pady=(0, 20))
+                image_conversion = all('image' in file_tags(p) for p in self.app._conversion_inputs)
+                if image_conversion:
+                    self.quick_compress.sync()
+                    self.quick_compress.grid(row=3, column=0, sticky='ew', padx=32, pady=(0, 8))
+                if not image_conversion or self.quick_compress.advanced:
+                    self.app.settings_tabview.grid(row=4, column=0, sticky='ew', padx=32, pady=(0, 8))
+                self.output.grid(row=5, column=0, sticky='ew', padx=32, pady=(0, 10))
+                self.footer.grid(row=6, column=0, sticky='ew', padx=32, pady=(0, 20))
                 return
             self.browser.grid(row=1, column=0, sticky='ew', padx=0, pady=(24, 24))
             paths = self.selected_inputs()
@@ -432,7 +440,7 @@ class FileWorkspace:
             self.summary.configure(text='Your shortcuts, across every collection. Click a star to remove a favorite.' if self.section == 'Favorites' else '')
         matches = search_tools([t for t in self.candidates() if (t.key in self.favorites if self.section == 'Favorites' else query or self.section is None or in_section(t, self.section))], query)
         if self.mode != 'library' and not query:
-            priority = {'transcribe': 1, 'pdf-merge': 1, 'data-convert': 1, 'subtitle-edit': 1, 'archive-extract': 1,
+            priority = {'face-blur': 1, 'transcribe': 1, 'pdf-merge': 1, 'data-convert': 1, 'subtitle-edit': 1, 'archive-extract': 1,
                         'ocr': 2, 'audio': 2, 'trim': 2, 'speak': 3, 'preview': 4}
             matches.sort(key=lambda t: 0 if t.key.startswith('convert-') else priority.get(t.key, 5))
         all_matches = matches
@@ -610,6 +618,10 @@ class FileWorkspace:
             self.refresh()
             self.reset_scroll()
             return
+        if tool.key == 'face-blur':
+            folder = str(Path(paths[0]).parent) if paths else None
+            app._open_face_blur_tool(folder)
+            return
         local = {'preview': app._open_selected_preview, 'optimize': app._open_selected_optimizer,
                  'trim': app._open_selected_trimmer, 'history': app._open_history, 'recipes': app._open_recipe_manager,
                  'watch': app._open_watch_folder_dialog, 'download': app._open_url_downloader,
@@ -678,6 +690,7 @@ def install_workspace(app, parent, queue, header, output, footer, header_right):
         w.mode='home';w.converting=False;w.refresh();w.reset_scroll()
     nav_button(nav, 'Home', home)
     nav_button(nav, 'Favorites', lambda:w.show_library('Favorites'))
+    nav_button(nav, 'Projects & deliveries', lambda:w.open(next(t for t in w.tools if t.key == 'projects')))
     app.workspace_menu=nav_button(nav, 'Explore tools', w.show_library)
     nav_button(nav, 'History', app._open_history)
     ctk.CTkLabel(nav, text='TOOL COLLECTIONS', anchor='w', font=ctk.CTkFont(size=9, weight='bold'),

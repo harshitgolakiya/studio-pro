@@ -60,6 +60,8 @@ def tool_catalog() -> list[Tool]:
         tool('convert-document', 'Convert documents', 'Convert', 'Export PDF or another compatible document format.', 'document', True),
         tool('preview', 'Preview file', 'Inspect', 'Inspect the selected file before processing it.', 'image video audio document'),
         tool('optimize', 'Compare image quality', 'Images', 'Compare codecs, file size, and image quality.', 'image'),
+        tool('face-blur', 'Blur faces (child privacy)', 'Images', 'Detect faces locally, mark each Child or Adult, and export copies with child faces blurred.', 'image', True),
+        tool('qr-generate', 'Generate QR code', 'Images', 'Create a scannable QR code from text or a URL and save it as a PNG.', no_input=True),
         tool('trim', 'Trim video', 'Video', 'Choose the start and end of a clip.', 'video'),
         tool('transcribe', 'Audio to text', 'Speech', 'Turn a recording or video into text or subtitles.', 'audio video'),
         tool('speak', 'Text to audio', 'Speech', 'Write a script or load document text and create a voiceover.', 'text document', False, True),

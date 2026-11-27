@@ -26,11 +26,17 @@ VersionInfoVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+#ifdef MyAppUserInstall
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+#else
 DefaultDirName={autopf}\{#MyAppName}
+#endif
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=no
 PrivilegesRequired=lowest
+#ifndef MyAppUserInstall
 PrivilegesRequiredOverridesAllowed=dialog commandline
+#endif
 MinVersion=10.0.17763
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -46,7 +52,11 @@ WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter=Shadow.exe
 RestartApplications=no
+#ifdef MyAppUserInstall
+UsePreviousAppDir=no
+#else
 UsePreviousAppDir=yes
+#endif
 ChangesAssociations=yes
 ; Shadow Media Studio Pro is a 100% offline, private desktop media studio.
 

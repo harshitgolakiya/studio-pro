@@ -29,6 +29,8 @@ class ProjectsPanel:
         self.selected = tk.StringVar(master=parent)
         self.menu = ctk.CTkOptionMenu(body, variable=self.selected, values=["New project"], command=self.load_selected, width=400)
         self.menu.pack(anchor="w", padx=12, pady=5)
+        self.brief = tk.StringVar(master=parent)
+        entry(body, 'Delivery brief (reference for the plan and review)', self.brief)
         template_row=ctk.CTkFrame(body,fg_color='transparent');template_row.pack(fill='x',padx=12,pady=5)
         self.template_menu=ctk.CTkOptionMenu(template_row,values=['Choose a template'],width=240);self.template_menu.pack(side='left',padx=(0,8))
         dialog._button(template_row,'Apply template',self.apply_template,width=120).pack(side='left',padx=(0,8))
@@ -51,6 +53,11 @@ class ProjectsPanel:
         ctk.CTkCheckBox(body, text="Create delivery ZIP with checksums", variable=self.package).pack(anchor="w", padx=12, pady=5)
         self.max_file_mb=tk.StringVar(master=parent,value='25')
         entry(body,'Delivery file limit (MB, 0 = no limit)',self.max_file_mb)
+        self.max_total_mb = tk.StringVar(master=parent, value='0')
+        entry(body, 'Combined output budget (MB, 0 = no limit)', self.max_total_mb)
+        self.enforce_limits = tk.BooleanVar(master=parent, value=False)
+        ctk.CTkCheckBox(body, text='Block delivery ZIP when size limits are exceeded',
+                       variable=self.enforce_limits).pack(anchor='w', padx=12, pady=5)
         dialog._copy(body,'Campaign file checks run before packaging for explicit delivery presets. Errors stop the ZIP; warnings flag size or likely image enlargement for review.')
         dialog._button(body,'Use current queue recipe',self.use_queue_recipe).pack(anchor='w',padx=12,pady=5)
         row = ctk.CTkFrame(body, fg_color="transparent")
@@ -68,6 +75,7 @@ class ProjectsPanel:
         dialog._button(body,'Review this export',self.review_export).pack(anchor='w',padx=12,pady=5)
         dialog._button(body,'Adjust social crops',self.adjust_crops).pack(anchor='w',padx=12,pady=5)
         dialog._button(body,'Check delivery',self.check_delivery).pack(anchor='w',padx=12,pady=5)
+        dialog._button(body,'Rebuild changed sources',self.rebuild).pack(anchor='w',padx=12,pady=5)
         self.report = ctk.CTkLabel(body, text="No delivery inputs selected", wraplength=650, justify="left", anchor="w")
         self.report.pack(fill="x", padx=12, pady=8)
         self.refresh()
@@ -92,6 +100,9 @@ class ProjectsPanel:
         self.watermark.set(self.profile.get("watermark", False))
         self.package.set(self.profile.get('package',True))
         self.max_file_mb.set(str(self.profile.get('delivery_rules',{}).get('max_file_mb',25)))
+        self.max_total_mb.set(str(self.profile.get('delivery_rules',{}).get('max_total_mb',0)))
+        self.enforce_limits.set(self.profile.get('delivery_rules',{}).get('enforce_limits',False))
+        self.brief.set(self.profile.get('brief',''))
 
     def current(self):
         profile = dict(self.profile)
@@ -100,7 +111,10 @@ class ProjectsPanel:
             profile[key] = [v.strip() for v in profile[key].split(",") if v.strip()]
         profile["watermark"] = self.watermark.get()
         profile['package']=self.package.get()
-        try:profile['delivery_rules']={'max_file_mb':float(self.max_file_mb.get())}
+        profile['brief'] = self.brief.get().strip()
+        try:profile['delivery_rules']={'max_file_mb':float(self.max_file_mb.get()),
+                                      'max_total_mb':float(self.max_total_mb.get()),
+                                      'enforce_limits':self.enforce_limits.get()}
         except ValueError:raise ValueError('Enter a numeric delivery file limit')
         collector = getattr(self.dialog._master, "_collect_recipe_settings", None)
         if collector and not self._use_saved_settings:
@@ -224,12 +238,9 @@ class ProjectsPanel:
         except Exception as exc:self.dialog.status.set(str(exc))
 
     def preview(self):
-        from campaign_exports import plan_exports
+        from campaign_plan import describe_plan
         try:
-            jobs=plan_exports(self.current(),self.sources)
-            text=f'{len(jobs)} exports · a new campaign folder will be created\n'
-            text+='\n'.join(f"{Path(job['source']).name} → {job['relative_output']}" for job in jobs[:30])
-            if len(jobs)>30:text+=f'\n… and {len(jobs)-30} more'
+            text=describe_plan(self.current(),self.sources)
             self.report.configure(text=text)
         except Exception as exc:self.dialog.status.set(str(exc))
 
@@ -243,7 +254,13 @@ class ProjectsPanel:
         name=filedialog.askopenfilename(parent=self.dialog,title='Resume campaign export',filetypes=[('Campaign receipt','campaign-receipt.json')])
         if name:self._export(Path(name))
 
-    def _export(self, receipt=None):
+    def rebuild(self):
+        if not self.last_receipt:
+            self.dialog.status.set('Export or resume a campaign first. Rebuild creates a new delivery and reuses verified unchanged outputs.')
+            return
+        self._export(rebuild=self.last_receipt)
+
+    def _export(self, receipt=None, rebuild=None):
         from campaign_exports import run_campaign,plan_exports
         profile, sources, output, package = self.current(), list(self.sources), Path(self.dialog.output.get()), self.package.get()
         if not receipt and profile.get('export_set')=='Single preset' and profile.get('preset')=='Current queue settings':
@@ -259,7 +276,7 @@ class ProjectsPanel:
             try:plan_exports(profile,sources)
             except Exception as exc:self.dialog.status.set(str(exc));return
         def work(progress):
-            result = run_campaign(profile, sources, output, package, self.dialog._cancel.is_set, progress,retry_receipt=receipt)
+            result = run_campaign(profile, sources, output, package, self.dialog._cancel.is_set, progress,retry_receipt=receipt,rebuild_receipt=rebuild)
             def show():
                 self.last_receipt=Path(result.details['receipt'])
                 message=f"{result.details['exported']}/{result.details['total']} exported · {result.details['status']}\n{result.details['folder']}"

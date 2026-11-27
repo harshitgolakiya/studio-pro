@@ -1,12 +1,26 @@
 # Shadow (v2.0.0)
 
+**Projects & deliveries:** Save a client brief, preview the processing plan,
+enforce delivery budgets, inspect outputs and rebuild changed sources while
+preserving earlier deliveries. See [Delivery workflow](DELIVERY_WORKFLOW.md).
+
 **Agency Studio expansion:** Office/PDF conversion and previews, PDF operations,
 English audio/video transcription, local neural text-to-speech, audio cleanup,
 OCR, data conversion/cleanup, and archive/delivery packaging
 are available through **Studio Tools**. See [AGENCY_STUDIO.md](AGENCY_STUDIO.md)
 for supported formats, full engine setup, packaging, and fidelity limits.
 
-A commercial-grade, native CustomTkinter desktop media conversion and compression suite for Windows. 100% offline, private, and blazingly fast.
+**Clinic Face Blur:** Studio Tools now includes a face blur workspace for
+children's privacy in event photos. Faces are detected locally with OpenCV
+YuNet, the operator marks each one Child / Adult, and approved images are
+exported with child faces blurred. Open it via **Studio Tools → Face blur /
+privacy** or the command palette. See [FACE_BLUR.md](FACE_BLUR.md).
+
+A native CustomTkinter desktop media conversion and compression suite for Windows. Media processing runs locally on your device. Model setup, the optional downloader, and publishing integrations use the network.
+
+To create a QR code, open **Images → Generate QR code** or **Studio Tools → QR code generator**.
+Enter text or a URL, preview the code, then save a PNG at 512, 1024, 2048, or
+4096 pixels square. The preview is scaled to fit; QR generation runs locally.
 
 ![Shadow](assets/icon.ico)
 
@@ -199,6 +213,14 @@ Use it with `--rules rules.json`. Rules also support `name_contains`,
 ---
 
 ## 📦 Building the Standalone Executable & Installer
+
+For a single-file sharing installer, first build the current full application,
+then run `pwsh -File .\build_share_installer.ps1`. This stages the verified
+`agency-build\dist\Shadow` app with default speech/OCR assets and compiles
+`share-build\installer\Shadow-Setup.exe` with compression and no companion BIN
+files. It installs per user so **Models** can download additional OCR scripts,
+translation pairs, and larger speech models without administrator access.
+Downloaded models run locally afterward. Use a fresh `-WorkRoot` for each build.
 
 ### 1. Fetch bundled FFmpeg (one-time, or whenever you want to update it)
 ```powershell

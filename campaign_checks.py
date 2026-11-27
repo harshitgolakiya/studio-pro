@@ -18,7 +18,13 @@ def delivery_rules(profile):
     limit = rules.get('max_file_mb', 25)
     if type(limit) not in (int, float) or not math.isfinite(limit) or not 0 <= limit <= 1000000:
         raise ValueError('Maximum file size must be between 0 and 1000000 MB')
-    return {'max_file_mb': limit}
+    total = rules.get('max_total_mb', 0)
+    if type(total) not in (int, float) or not math.isfinite(total) or not 0 <= total <= 1000000:
+        raise ValueError('Total delivery size must be between 0 and 1000000 MB')
+    strict = rules.get('enforce_limits', False)
+    if type(strict) is not bool:
+        raise ValueError('Enforce delivery limits must be true or false')
+    return {'max_file_mb': limit, 'max_total_mb': total, 'enforce_limits': strict}
 
 
 def _sha(path, cancel_check=None):
@@ -81,7 +87,7 @@ def check_delivery(receipt_path, rules=None, cancel_check=None, progress=None):
         if _sha(path, cancel_check) != job.get('output_sha256'):
             issue('error', 'File contents changed after export. Create a new export.')
         if rules['max_file_mb'] and before.st_size > rules['max_file_mb'] * 1024 * 1024:
-            issue('warning', f'File exceeds the configured {rules["max_file_mb"]:g} MB limit.')
+            issue('error' if rules['enforce_limits'] else 'warning', f'File exceeds the configured {rules["max_file_mb"]:g} MB limit.')
         preset = job.get('preset')
         if preset in {'Web images', 'Print images', *SOCIAL_SIZES}:
             try:
@@ -99,6 +105,20 @@ def check_delivery(receipt_path, rules=None, cancel_check=None, progress=None):
                 # Decode too: valid headers alone do not guarantee usable pixel data.
                 with Image.open(path) as image:
                     image.load()
+                if job.get('source'):
+                    try:
+                        from loss_audit import gather_facts, compare_facts
+                        losses = compare_facts(gather_facts(Path(job['source'])), gather_facts(path))
+                        for loss in losses:
+                            if loss.title == 'Transparency lost':
+                                issue('warning' if preset in SOCIAL_SIZES else 'error',
+                                      'Source transparency was flattened. Inspect the background before handoff.')
+                            elif loss.title == 'Animation lost':
+                                issue('warning' if preset in SOCIAL_SIZES else 'error', loss.title + ': ' + loss.detail)
+                            elif loss.severity in {'high', 'medium'}:
+                                issue('warning', loss.title + ': ' + loss.detail)
+                    except (OSError, ValueError):
+                        issue('warning', 'Source conversion losses could not be compared.')
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                 issue('error', f'Image could not be read: {str(exc)[:160]}')
             if preset in SOCIAL_SIZES and job.get('source'):
@@ -133,13 +153,37 @@ def check_delivery(receipt_path, rules=None, cancel_check=None, progress=None):
                 issue('warning', 'Media inspection engine is unavailable; playback must be checked manually.')
             else:
                 try:
-                    media = json.loads(run_engine([probe, '-v', 'error', '-show_entries', 'stream=codec_type:format=format_name', '-of', 'json', str(path)], timeout=30, cancel_check=cancel_check))
+                    def inspect_media(media_path):
+                        return json.loads(run_engine([probe, '-v', 'error', '-show_entries',
+                            'stream=codec_type:format=format_name,duration', '-of', 'json', str(media_path)],
+                            timeout=30, cancel_check=cancel_check))
+                    media = inspect_media(path)
                     required = 'video' if preset == 'Video delivery' else 'audio'
                     if not any(stream.get('codec_type') == required for stream in media.get('streams', [])):
                         issue('error', f'No {required} stream was found.')
                     expected_format = 'mp4' if required == 'video' else 'wav'
                     if expected_format not in media.get('format', {}).get('format_name', '').split(','):
                         issue('error', f'Expected a {expected_format.upper()} container.')
+                    try:
+                        duration = float(media.get('format', {}).get('duration', 0))
+                    except (TypeError, ValueError):
+                        duration = 0
+                    if not math.isfinite(duration) or duration <= 0:
+                        issue('warning', 'Media duration is unavailable or invalid; verify playback manually.')
+                    else:
+                        row['duration_seconds'] = duration
+                    if job.get('source') and Path(job['source']).is_file():
+                        original = inspect_media(job['source'])
+                        had_audio = any(s.get('codec_type') == 'audio' for s in original.get('streams', []))
+                        has_audio = any(s.get('codec_type') == 'audio' for s in media.get('streams', []))
+                        if had_audio and not has_audio:
+                            issue('error', 'The source has audio but the delivery has no audio stream.')
+                        try:
+                            original_duration = float(original.get('format', {}).get('duration', 0))
+                        except (TypeError, ValueError):
+                            original_duration = 0
+                        if math.isfinite(original_duration) and original_duration > 0 and duration > 0 and abs(original_duration-duration) > max(.5, original_duration*.01):
+                            issue('error', 'Delivery duration differs from the source by more than 1% or 0.5 seconds. Inspect for truncation.')
                 except (RuntimeError, ValueError, TimeoutError):
                     issue('error', 'Media could not be inspected; verify playback or export again.')
         else:
@@ -156,11 +200,15 @@ def check_delivery(receipt_path, rules=None, cancel_check=None, progress=None):
         archive = _inside(folder, receipt['archive'])
         if not archive.is_file() or _sha(archive, cancel_check) != receipt.get('archive_sha256'):
             issues.append({'level': 'error', 'text': 'The delivery ZIP is missing or changed. Create a new export.'})
+    total_bytes = sum(row.get('bytes', 0) for row in rows)
+    if rules['max_total_mb'] and total_bytes > rules['max_total_mb'] * 1024 * 1024:
+        issues.append({'level': 'error' if rules['enforce_limits'] else 'warning',
+                       'text': f'Combined outputs exceed the configured {rules["max_total_mb"]:g} MB delivery budget.'})
     all_issues = issues + [issue for row in rows for issue in row['issues']]
     errors = sum(issue['level'] == 'error' for issue in all_issues)
     warnings = sum(issue['level'] == 'warning' for issue in all_issues)
     return {'version': 1, 'checked': datetime.now(timezone.utc).isoformat(), 'status': 'Needs attention' if errors else 'Ready with warnings' if warnings else 'Ready',
-            'errors': errors, 'warnings': warnings, 'files': len(rows), 'rules': rules, 'issues': issues, 'results': rows}
+            'errors': errors, 'warnings': warnings, 'files': len(rows), 'total_bytes': total_bytes, 'rules': rules, 'issues': issues, 'results': rows}
 
 
 def save_check_report(report, destination):

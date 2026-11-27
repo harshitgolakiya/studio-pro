@@ -29,7 +29,7 @@ def installed_pairs() -> list[tuple[str, str]]:
         return []
     pairs = []
     for folder in sorted(root.iterdir()):
-        if (folder / "model.bin").is_file() and (folder / "source.spm").is_file() and folder.name.count("-") == 1:
+        if all((folder / name).is_file() for name in ('model.bin', 'source.spm', 'target.spm', 'config.json')) and folder.name.count("-") == 1:
             source, target = folder.name.split("-")
             pairs.append((source, target))
     return pairs

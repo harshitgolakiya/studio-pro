@@ -212,6 +212,28 @@ class WorkspaceFlowTests(unittest.TestCase):
         workspace.back_to_actions()
         self.assertEqual(workspace.result_card.winfo_manager(), '')
 
+    def test_quick_compression_shares_settings_and_discloses_transforms(self):
+        self.add(['photo.png'])
+        workspace = self.app._file_workspace
+        workspace.open(next(t for t in workspace.tools if t.key == 'convert-image'))
+        panel = workspace.quick_compress
+        self.assertEqual(panel.winfo_manager(), 'grid')
+        self.assertEqual(self.app.settings_tabview.winfo_manager(), '')
+        self.assertIn('Original dimensions', panel.summary.cget('text'))
+        self.app.enable_watermark.set(True)
+        self.assertIn('Watermark', panel.summary.cget('text'))
+        panel.quality.delete(0, 'end')
+        panel.quality.insert(0, '87')
+        self.assertEqual(self.app.quality_text.get(), '87')
+        panel.toggle.invoke()
+        self.assertEqual(self.app.settings_tabview.winfo_manager(), 'grid')
+        self.app.quality_text.set('65')
+        panel.toggle.invoke()
+        self.assertEqual(panel.quality.get(), '65')
+        self.assertTrue(self.app.enable_watermark.get())
+        self.app._clear_all()
+        self.assertEqual(panel.winfo_manager(), '')
+
     def test_partial_and_cancelled_batches_do_not_claim_all_files_ready(self):
         from converter import ConversionResult
         source, second = self.add(['first.png', 'second.png'])
@@ -297,3 +319,16 @@ class WorkspaceFlowTests(unittest.TestCase):
         self.assertEqual(load_settings()['workspace_role'],'Developers & IT')
         workspace.query.set('voiceover');workspace.render_tools()
         self.assertEqual(workspace.visible_tools[0],'speak')
+
+
+class FaceBlurActionTests(WorkspaceFlowTests):
+    def test_image_exposes_face_blur_and_opens_workspace_on_its_folder(self):
+        workspace = self.app._file_workspace
+        paths = self.add(['event.jpg', 'notes.pdf'])
+        self.assertIn('face-blur', workspace.visible_tools)
+        tools = {t.key: t for t in tool_catalog()}
+        self.assertEqual(tools['face-blur'].inputs(paths), [paths[0]])
+        opened = []
+        with patch.object(self.app, '_open_face_blur_tool', side_effect=lambda folder=None: opened.append(folder)):
+            workspace.open(tools['face-blur'])
+        self.assertEqual(opened, [str(paths[0].parent)])
