@@ -46,7 +46,7 @@ jobs:
           cp "$(command -v ffmpeg)" vendor/ffmpeg-mac/ffmpeg
           cp "$(command -v ffprobe)" vendor/ffmpeg-mac/ffprobe
           chmod +x vendor/ffmpeg-mac/ffmpeg vendor/ffmpeg-mac/ffprobe
-          mkdir -p vendor/ghostscript/bin vendor/libreoffice
+          mkdir -p vendor/ghostscript/bin
           cp "$(command -v gs)" vendor/ghostscript/bin/gs
           ditto "$(brew --prefix ghostscript)/share/ghostscript" vendor/ghostscript/share/ghostscript
 
@@ -67,14 +67,11 @@ jobs:
       - name: Build Shadow.app with PyInstaller
         run: |
           python -m PyInstaller --clean Shadow-mac.spec
-          mkdir -p dist/Shadow.app/Contents/Frameworks/vendor/libreoffice
-          cp -R vendor/libreoffice/LibreOffice.app dist/Shadow.app/Contents/Frameworks/vendor/libreoffice/LibreOffice.app
           codesign --force --deep -s - dist/Shadow.app
 
       - name: Packaged runtime regression
         timeout-minutes: 8
         run: |
-          export SHADOW_LIBREOFFICE="$PWD/dist/Shadow.app/Contents/Frameworks/vendor/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
           export SHADOW_SMOKE_TRACE=1
           dist/Shadow.app/Contents/MacOS/Shadow --studio-smoke-report "$PWD/studio-verification/packaged-smoke.json" &
           task_smoke_pid=$!

@@ -13,7 +13,7 @@ import time
 from typing import Any, Callable
 
 from converter import SUPPORTED_EXTENSIONS, ConversionResult, convert_image, normalize_output_format
-from doc_converter import SUPPORTED_DOCUMENT_EXTENSIONS, convert_document, normalize_document_target, to_markdown
+from doc_converter import SUPPORTED_DOCUMENT_EXTENSIONS, convert_document, normalize_document_target, to_plain_text
 from media_engine import SUPPORTED_AUDIO_EXTENSIONS, SUPPORTED_VIDEO_EXTENSIONS, convert_media_file
 from recipes import Recipe, load_recipe
 from utils import scan_directory_for_images
@@ -77,7 +77,7 @@ def _convert_path(source: Path, output_dir: Path, settings: dict[str, Any]) -> C
         from utils import format_saved_percentage
         try:
             size = source.stat().st_size
-            output = synthesize_speech(to_markdown(source), output_dir / f"{source.stem}-voice.wav",
+            output = synthesize_speech(to_plain_text(source), output_dir / f"{source.stem}-voice.wav",
                                        voice_path=Path(str(settings["speech_voice"])) if settings.get("speech_voice") else None,
                                        speed=float(settings.get("speech_speed", 1)), overwrite=common["overwrite"])
             return ConversionResult(source, output, size, output.stat().st_size,

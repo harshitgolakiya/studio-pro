@@ -53,9 +53,16 @@ class DownloadCancelledError(Exception):
     pass
 
 
-class MembersOnlyError(RuntimeError):
-    """Raised when the video requires YouTube channel membership or sign-in authentication."""
-    pass
+class AuthenticationRequiredError(RuntimeError):
+    """Raised when the stream requires a signed-in session."""
+
+
+class MembersOnlyError(AuthenticationRequiredError):
+    """Raised when the stream requires channel membership."""
+
+
+class BrowserCookieError(RuntimeError):
+    """Raised when yt-dlp cannot read the selected browser's cookies."""
 
 
 class YDLLogger:
@@ -154,11 +161,12 @@ def download_media_from_url(
     if ffmpeg_bin:
         ydl_opts["ffmpeg_location"] = str(Path(ffmpeg_bin).parent)
 
-    # Configure Authentication & Cookies
+    # Automatic mode starts anonymously and uses Edge only if the site requires sign-in.
+    c_src = (cookies_source or "none").lower()
+    auto_auth = "auto" in c_src and not cookie_file_path
     if cookie_file_path and Path(cookie_file_path).is_file():
         ydl_opts["cookiefile"] = str(Path(cookie_file_path).resolve())
-    elif cookies_source and cookies_source.lower() not in ("none", "none (public streams)"):
-        c_src = cookies_source.lower()
+    elif "auto" not in c_src:
         if "edge" in c_src:
             ydl_opts["cookiesfrombrowser"] = ("edge",)
         elif "chrome" in c_src:
@@ -169,9 +177,6 @@ def download_media_from_url(
             ydl_opts["cookiesfrombrowser"] = ("brave",)
         elif "opera" in c_src:
             ydl_opts["cookiesfrombrowser"] = ("opera",)
-        elif "auto" in c_src:
-            # Default to Microsoft Edge on Windows as standard non-locked browser option
-            ydl_opts["cookiesfrombrowser"] = ("edge",)
 
     if download_audio_only:
         ydl_opts["format"] = "bestaudio/best"
@@ -211,7 +216,7 @@ def download_media_from_url(
 
         ydl_opts["merge_output_format"] = "mp4"
 
-    try:
+    def download() -> Path:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             if progress_callback:
                 progress_callback(5.0, "Contacting stream server & resolving formats...")
@@ -248,45 +253,48 @@ def download_media_from_url(
 
             raise FileNotFoundError("Downloaded media file could not be located.")
 
-    except DownloadCancelledError:
-        raise
-    except Exception as exc:
-        combined_err = (str(exc) + " " + " ".join(logger.errors)).strip()
-        combined_lower = combined_err.lower()
+    while True:
+        if cancel_event and cancel_event.is_set():
+            raise DownloadCancelledError("Download cancelled by user.")
+        try:
+            return download()
+        except DownloadCancelledError:
+            raise
+        except Exception as exc:
+            details = dict.fromkeys(str(exc).splitlines() + logger.errors)
+            message = "\n".join(re.sub(r"^ERROR:\s*", "", line) for line in details).strip()
+            error = message.lower()
 
-        # Members-Only / Restricted Video detection
-        if any(
-            phrase in combined_lower
-            for phrase in (
-                "join this channel",
-                "members-only",
-                "members only",
+            if "could not copy chrome cookie database" in error:
+                raise BrowserCookieError(
+                    "The selected browser's cookie database could not be copied. Close the browser "
+                    "and retry, or select a cookies.txt file. For a public stream, select "
+                    "'None (Public Streams)' under 'Cookies / Auth'."
+                ) from exc
+            if "failed to decrypt with dpapi" in error:
+                raise BrowserCookieError(
+                    "The selected browser's cookies could not be decrypted. Choose another browser "
+                    "or select a cookies.txt file. For a public stream, select 'None (Public Streams)' "
+                    "under 'Cookies / Auth'."
+                ) from exc
+
+            members_only = any(phrase in error for phrase in ("join this channel", "members-only", "members only"))
+            sign_in_required = members_only or any(phrase in error for phrase in (
                 "sign in to confirm your age",
+                "sign in to confirm you’re not a bot",
+                "sign in to confirm you're not a bot",
                 "sign in if you've been granted access",
                 "this video is private",
                 "private video",
                 "requires authentication",
-            )
-        ):
-            raise MembersOnlyError(
-                "🔒 Members-Only / Restricted Video:\n\n"
-                "YouTube requires an active channel membership session to download this video.\n\n"
-                "Even though you are a member in your browser, YouTube requires your membership cookie to authenticate the stream.\n\n"
-                "To fix:\n"
-                "1. Under 'Auth / Cookies', select your browser (Edge / Firefox / Chrome) or 'Custom cookies.txt File'.\n"
-                "2. If Chrome has App-Bound encryption locked, export your cookies to cookies.txt (using the free browser extension 'Get cookies.txt locally') and select it."
-            )
+            ))
+            if sign_in_required:
+                if auto_auth:
+                    auto_auth = False
+                    ydl_opts["cookiesfrombrowser"] = ("edge",)
+                    logger.errors.clear()
+                    continue
+                error_type = MembersOnlyError if members_only else AuthenticationRequiredError
+                raise error_type(message) from exc
 
-        # Cookie decryption / lock failure detection
-        if "could not copy chrome cookie database" in combined_lower or "failed to decrypt with dpapi" in combined_lower:
-            raise RuntimeError(
-                "🔑 Browser Cookie Store Locked:\n\n"
-                "Windows or your browser is currently locking direct access to the cookie database while the browser is running.\n\n"
-                "To download members-only content:\n"
-                "1. Close your browser and retry, OR\n"
-                "2. Export cookies to a 'cookies.txt' file (using 'Get cookies.txt locally') and select 'Custom cookies.txt File' under 'Auth / Cookies'."
-            )
-
-        # Clean up technical prefixes like "ERROR: "
-        clean_msg = re.sub(r"^ERROR:\s*", "", combined_err)
-        raise RuntimeError(clean_msg or str(exc))
+            raise RuntimeError(message or str(exc)) from exc

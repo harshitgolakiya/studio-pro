@@ -30,9 +30,13 @@ class SpeechModel:
         return f"{self.name} · Local AI"
 
     @property
-    def manifest(self) -> Path:
+    def manifest_path(self) -> Path:
         name, tag = self.tag.split(":")
-        return models_folder() / "manifests" / "registry.ollama.ai" / "library" / name / tag
+        return Path("manifests") / "registry.ollama.ai" / "library" / name / tag
+
+    @property
+    def manifest(self) -> Path:
+        return models_folder() / self.manifest_path
 
 
 def speech_model() -> SpeechModel | None:

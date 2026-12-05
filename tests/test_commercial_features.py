@@ -363,15 +363,52 @@ class CommercialFeaturesTests(unittest.TestCase):
 
     def test_url_downloader_members_only_detection(self) -> None:
         """Verify URL downloader raises MembersOnlyError for members-only streams."""
+        from unittest.mock import patch
+
         from url_downloader import MembersOnlyError, download_media_from_url
-        with tempfile.TemporaryDirectory() as tmpdir:
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch("url_downloader.yt_dlp.YoutubeDL") as ydl:
+            ydl.return_value.__enter__.return_value.extract_info.side_effect = RuntimeError(
+                "Join this channel to get access to members-only content."
+            )
             with self.assertRaises(MembersOnlyError):
-                # The user's provided YouTube members-only video URL
                 download_media_from_url(
-                    url="https://youtu.be/fzyL44FH2fI",
+                    url="https://example.com/video",
                     output_dir=Path(tmpdir),
                     cookies_source="none",
                 )
+
+    def test_url_downloader_automatic_mode_uses_cookies_only_for_sign_in(self) -> None:
+        from unittest.mock import patch
+
+        from url_downloader import download_media_from_url
+
+        for needs_sign_in in (False, True):
+            with self.subTest(needs_sign_in=needs_sign_in), tempfile.TemporaryDirectory() as tmpdir:
+                result = Path(tmpdir) / "video.mp4"
+                result.touch()
+                browser_options = []
+
+                with patch("url_downloader.yt_dlp.YoutubeDL") as ydl:
+                    extractor = ydl.return_value.__enter__.return_value
+
+                    def open_downloader(options):
+                        browser_options.append(options.get("cookiesfrombrowser"))
+                        return ydl.return_value
+
+                    ydl.side_effect = open_downloader
+                    info = {"requested_downloads": [{"filepath": str(result)}]}
+                    extractor.extract_info.side_effect = (
+                        [RuntimeError("Sign in to confirm your age"), info] if needs_sign_in else [info]
+                    )
+
+                    self.assertEqual(download_media_from_url(
+                        url="https://example.com/video",
+                        output_dir=Path(tmpdir),
+                        cookies_source="Automatic (Edge if needed)",
+                    ), result)
+
+                self.assertEqual(browser_options, [None, ("edge",)] if needs_sign_in else [None])
 
 
 if __name__ == "__main__":

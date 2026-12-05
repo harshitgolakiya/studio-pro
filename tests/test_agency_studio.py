@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -137,6 +137,123 @@ class PdfToolsTests(unittest.TestCase):
                 process_pdf([Path(td) / "source.pdf"], destination, cancel_check=lambda: True)
             self.assertFalse(destination.exists())
 
+    def test_compression_levels_shrink_scan_and_keep_text_and_pages(self):
+        from random import Random
+        from PIL import Image
+        from pypdf import PdfReader
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen.canvas import Canvas
+        from print_tools import ghostscript_path
+
+        if not ghostscript_path():
+            self.skipTest("Ghostscript is required for image downsampling")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "large scan.pdf"
+            pdf = Canvas(str(source), pagesize=(300, 360))
+            with Image.frombytes("L", (1800, 1800), Random(42).randbytes(1800 * 1800)) as scan:
+                pdf.drawImage(ImageReader(scan), 0, 0, 300, 300)
+            pdf.drawString(24, 330, "Searchable scan caption")
+            pdf.showPage()
+            pdf.drawString(24, 330, "Second page")
+            pdf.save()
+            # Some brochure exporters leave an empty AcroForm in static PDFs.
+            from pypdf import PdfWriter
+            from pypdf.generic import ArrayObject, DictionaryObject, NameObject
+            writer = PdfWriter(clone_from=source)
+            try:
+                writer.root_object[NameObject("/AcroForm")] = DictionaryObject({NameObject("/Fields"): ArrayObject()})
+                writer.write(source)
+            finally:
+                writer.close()
+
+            original_size = source.stat().st_size
+            sizes = {}
+            for level in ("Auto", "Balanced", "Strong", "Lossless"):
+                report = {}
+                output = process_pdf([source], root / f"{level}.pdf", "compress", compression=level,
+                                     compression_report=report)
+                if level == "Auto":
+                    self.assertEqual(report["method"], "Balanced")
+                sizes[level] = output.stat().st_size
+                with PdfReader(output) as reader:
+                    self.assertEqual(len(reader.pages), 2)
+                    self.assertEqual(tuple(reader.pages[0].mediabox), (0, 0, 300, 360))
+                    self.assertEqual(reader.pages[0].extract_text().strip(), "Searchable scan caption")
+                    self.assertEqual(reader.pages[1].extract_text().strip(), "Second page")
+            self.assertLess(sizes["Strong"], sizes["Balanced"])
+            self.assertLess(sizes["Balanced"], original_size // 2)
+            self.assertLessEqual(sizes["Lossless"], original_size)
+            self.assertEqual(source.stat().st_size, original_size)
+
+    def test_compression_keeps_links_in_lossless_and_rejects_lossy_rewrite(self):
+        from reportlab.pdfgen.canvas import Canvas
+        from pypdf import PdfReader
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "input.pdf"
+            destination = Path(td) / "output.pdf"
+            pdf = Canvas(str(source))
+            pdf.drawString(30, 30, "Link")
+            pdf.linkURL("https://example.org", (30, 30, 65, 45))
+            pdf.save()
+            with self.assertRaisesRegex(ValueError, "Choose Lossless"):
+                process_pdf([source], destination, "compress", compression="Balanced")
+            self.assertFalse(destination.exists())
+            report = {}
+            with patch("print_tools.downsample_pdf") as rewrite:
+                output = process_pdf([source], destination, "compress", compression="Auto", compression_report=report)
+            rewrite.assert_not_called()
+            self.assertIn("Preserved links", report["reason"])
+            with PdfReader(output) as reader:
+                link = reader.pages[0]["/Annots"][0].get_object()
+                self.assertEqual(link["/A"]["/URI"], "https://example.org")
+            self.assertLessEqual(output.stat().st_size, source.stat().st_size)
+
+    def test_lossy_compression_detects_real_form_fields(self):
+        from reportlab.pdfgen.canvas import Canvas
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "form.pdf"
+            destination = Path(td) / "output.pdf"
+            pdf = Canvas(str(source))
+            pdf.acroForm.textfield(name="contact", x=30, y=30)
+            pdf.showPage()
+            pdf.save()
+            with self.assertRaisesRegex(ValueError, "interactive form fields"):
+                process_pdf([source], destination, "compress", compression="Balanced")
+            self.assertFalse(destination.exists())
+            from pypdf import PdfReader
+
+            result = process_pdf([source], destination, "compress", compression="Auto")
+            with PdfReader(result) as reader:
+                self.assertIn("contact", reader.get_fields())
+                self.assertEqual(reader.pages[0]["/Annots"][0].get_object()["/Subtype"], "/Widget")
+
+    def test_auto_keeps_searchable_text_if_the_rewrite_loses_it(self):
+        from pypdf import PdfReader, PdfWriter
+        from reportlab.pdfgen.canvas import Canvas
+
+        def rewrite(_source, destination, *_args, **_kwargs):
+            with PdfWriter() as writer:
+                writer.add_blank_page(width=200, height=250)
+                writer.write(destination)
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "input.pdf"
+            canvas = Canvas(str(source), pagesize=(200, 250))
+            canvas.drawString(20, 100, "Keep this searchable")
+            canvas.save()
+            report = {}
+            with patch("pdf_tools.has_large_pdf_image", return_value=True), \
+                 patch("print_tools.ghostscript_path", return_value="gs"), \
+                 patch("print_tools.downsample_pdf", side_effect=rewrite):
+                path = process_pdf([source], Path(td) / "output.pdf", "compress", compression="Auto", compression_report=report)
+
+            self.assertIn("could not be verified", report["reason"])
+            with PdfReader(path) as reader:
+                self.assertEqual(reader.pages[0].extract_text().strip(), "Keep this searchable")
+
 
 class SpeechTests(unittest.TestCase):
     def test_subtitle_timestamps_and_formats(self):
@@ -153,6 +270,34 @@ class SpeechTests(unittest.TestCase):
             result = transcribe_media(source, Path(td), model_path=Path(td) / "missing")
             self.assertEqual(result.status, "Failed")
             self.assertIn("model missing", result.error)
+
+    def test_batch_loads_whisper_once_and_writes_each_transcript(self):
+        from types import SimpleNamespace
+        from speech_engine import transcribe_batch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sources = [root / "first.wav", root / "second.wav"]
+            for source in sources:
+                source.write_bytes(b"audio")
+            (root / "model.bin").touch()
+            transcribe = Mock(side_effect=lambda source, **_: (iter([TranscriptSegment(0, 1, Path(source).stem)]), None))
+            model = SimpleNamespace(model=SimpleNamespace(is_multilingual=True), transcribe=transcribe)
+            with patch("speech_engine._load_whisper_model", return_value=model) as load:
+                results = transcribe_batch(sources, root, model_path=root, terms="Qdrant, LangGraph\nQdrant")
+            load.assert_called_once_with(root)
+            self.assertEqual([call.kwargs["hotwords"] for call in transcribe.call_args_list], ["Qdrant, LangGraph"] * 2)
+            self.assertEqual([result.status for result in results], ["Completed", "Completed"])
+            self.assertEqual([result.output_path.read_text(encoding="utf-8") for result in results], ["first\n", "second\n"])
+
+    def test_default_model_respects_requested_language(self):
+        from speech_engine import default_whisper_model
+
+        english, multilingual = Path("whisper-base.en"), Path("whisper-base")
+        with patch("speech_engine.available_whisper_models", return_value={"base.en": english, "base": multilingual}), \
+             patch("settings.load_settings", return_value={"studio_whisper_model": "base.en"}):
+            self.assertEqual(default_whisper_model(), english)
+            self.assertEqual(default_whisper_model(multilingual=True), multilingual)
 
     def test_invalid_synthesis_settings_do_not_create_output(self):
         with tempfile.TemporaryDirectory() as td:
@@ -185,6 +330,7 @@ class RuntimeTests(unittest.TestCase):
                 wav.writeframes(b"\x00\x00" * 32000)
             output = process_audio(source, root / "clean.wav", denoise=True, start=0.5, duration=1)
             with wave.open(str(output)) as wav:
+                self.assertEqual(wav.getframerate(), 16000)
                 self.assertAlmostEqual(wav.getnframes() / wav.getframerate(), 1, places=1)
                 self.assertFalse(any(wav.readframes(wav.getnframes())), "Silence must remain silent")
             mp3 = process_audio(source, root / "clean.mp3", "MP3", denoise=True)
@@ -200,6 +346,7 @@ class RuntimeTests(unittest.TestCase):
                 wav.writeframes(samples.tobytes())
             normalized = process_audio(tone, root / "tone-normalized.wav")
             with wave.open(str(normalized)) as wav:
+                self.assertEqual(wav.getframerate(), 16000)
                 output_samples = array.array("h", wav.readframes(wav.getnframes()))
                 peak = max(abs(sample) for sample in output_samples)
                 self.assertGreater(peak, 1000)
@@ -209,6 +356,39 @@ class RuntimeTests(unittest.TestCase):
                 process_audio(source, source)
             with self.assertRaises(ValueError):
                 process_audio(source, root / "bad.wav", start=-1)
+            empty = root / "empty.wav"
+            with self.assertRaisesRegex(RuntimeError, "No audio was produced"):
+                process_audio(source, empty, start=10)
+            self.assertFalse(empty.exists())
+
+    def test_audio_cleanup_reduces_rumble_without_removing_the_voice_band(self):
+        from array import array
+        from math import cos, hypot, sin, tau
+        import wave
+
+        from audio_tools import process_audio
+
+        rate = 16000
+        samples = array("h", (int(2200 * sin(tau * 40 * i / rate) + 6000 * sin(tau * 1000 * i / rate))
+                              for i in range(rate * 2)))
+
+        def amplitude(values, frequency):
+            window = values[rate // 2:rate + rate // 2]
+            phase = tau * frequency / rate
+            return hypot(sum(value * sin(index * phase) for index, value in enumerate(window)),
+                         sum(value * cos(index * phase) for index, value in enumerate(window))) / (rate / 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "rumble.wav"
+            with wave.open(str(source), "wb") as wav:
+                wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                wav.writeframes(samples.tobytes())
+            output = process_audio(source, Path(td) / "clean.wav", normalize=False, denoise=True)
+            with wave.open(str(output)) as wav:
+                cleaned = array("h", wav.readframes(wav.getnframes()))
+
+        self.assertLess(amplitude(cleaned, 40), amplitude(samples, 40) * 0.45)
+        self.assertAlmostEqual(amplitude(cleaned, 1000) / amplitude(samples, 1000), 1, delta=0.12)
 
 
 @unittest.skipUnless(os.environ.get("SHADOW_TEST_FULL_STUDIO") == "1", "Set SHADOW_TEST_FULL_STUDIO=1 for actual local engines")
@@ -304,9 +484,8 @@ class StudioGuiTests(unittest.TestCase):
                 app._adapt_settings_to_selection()
                 self.assertIn("Document: XLSX", app.format_menu.cget("values"))
                 self.assertNotIn("Document: PPTX", app.format_menu.cget("values"))
-                tools = app._open_studio_tools()
-                self.assertTrue(tools.winfo_exists())
-                tools.destroy()
+                app._open_studio_tools()
+                self.assertEqual(app._file_workspace.mode, "library")
             finally:
                 app.destroy()
 

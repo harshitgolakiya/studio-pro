@@ -4,7 +4,8 @@ import tarfile
 import shutil
 import unittest
 from unittest.mock import patch
-from natural_speech import speech_chunks, install_voice_descriptors, voice_ready
+import wave
+from natural_speech import preview_script, speech_chunks, speech_plan, write_speech_pause, install_voice_descriptors, voice_ready
 from studio_runtime import StudioCancelled
 
 
@@ -15,6 +16,37 @@ class NaturalSpeechTests(unittest.TestCase):
         self.assertEqual(chunks[0], 'That is wonderful! Really?')
         self.assertTrue(all(len(chunk) <= 800 for chunk in chunks))
         self.assertEqual(' '.join(' '.join(chunks).split()), ' '.join(text.split()))
+
+    def test_paragraph_pause_is_longer_than_a_synthesis_chunk_boundary(self):
+        plan = speech_plan("An unusually long sentence is split here.\n\nA fresh paragraph.", limit=24)
+        self.assertEqual([pause for _, pause in plan], [0.0, 0.03, 0.26])
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'pacing.wav'
+            with wave.open(str(path), 'wb') as output:
+                output.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
+                output.writeframes(b'\x01\x00')
+                write_speech_pause(output, plan[-1][1], 1.25)
+                output.writeframes(b'\x01\x00')
+            with wave.open(str(path), 'rb') as output:
+                self.assertEqual(output.readframes(output.getnframes()), b'\x01\x00' + bytes(9984) + b'\x01\x00')
+
+    def test_preview_prefers_a_complete_sentence(self):
+        first = "The first draft is ready to share with the team."
+        self.assertEqual(preview_script(first + " Please read " + "the report " * 60, limit=63), first)
+        self.assertEqual(preview_script("Please read the document carefully", limit=25), "Please read the document")
+
+    def test_document_voiceover_uses_readable_text_and_preserves_paragraphs(self):
+        from doc_converter import to_plain_text
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'script.md'
+            source.write_text('## Outline\n\n**Meet at noon.**\n\n[Read the brief](https://example.invalid/brief)\n',
+                              encoding='utf-8')
+            self.assertEqual(speech_chunks(to_plain_text(source)), ['Outline', 'Meet at noon.', 'Read the brief'])
+            literal = source.with_suffix('.txt')
+            literal.write_text('* marks an optional step', encoding='utf-8')
+            self.assertEqual(to_plain_text(literal).strip(), '* marks an optional step')
 
     def test_installer_and_corrupt_descriptor_detection(self):
         import model_catalog

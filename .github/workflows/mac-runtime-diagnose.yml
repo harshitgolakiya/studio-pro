@@ -27,8 +27,6 @@ jobs:
           SHADOW_MAC_CONSOLE: '1'
         run: |
           python -m PyInstaller --clean Shadow-mac.spec
-          mkdir -p dist/Shadow.app/Contents/Frameworks/vendor/libreoffice
-          ditto vendor/libreoffice/LibreOffice.app dist/Shadow.app/Contents/Frameworks/vendor/libreoffice/LibreOffice.app
           codesign --force --deep -s - dist/Shadow.app
       - name: Diagnose real packaged engines
         timeout-minutes: 5
@@ -37,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p studio-verification
-          export SHADOW_LIBREOFFICE="$PWD/dist/Shadow.app/Contents/Frameworks/vendor/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
+          export SHADOW_LIBREOFFICE="$PWD/vendor/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
           dist/Shadow.app/Contents/MacOS/Shadow --studio-smoke-report "$PWD/studio-verification/diagnostic-smoke.json" 2>&1 | tee studio-verification/diagnostic-output.log
       - uses: actions/upload-artifact@v4
         if: always()

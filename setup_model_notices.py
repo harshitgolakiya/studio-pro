@@ -16,6 +16,8 @@ def main():
     entries = []
     errors = []
     for entry in catalog():
+        if entry.kind == "office":
+            continue
         if not is_installed(entry):
             continue
         sources = [url for url, _ in entry.files]

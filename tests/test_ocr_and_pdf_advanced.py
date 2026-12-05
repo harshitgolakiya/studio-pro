@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -69,6 +70,47 @@ class StagedOutputTests(unittest.TestCase):
 
 
 class OcrTests(unittest.TestCase):
+    def test_sideways_scan_is_returned_in_source_reading_order(self):
+        from ocr_engine import extract_text
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = _scan(root / "input.png", ["Reference 47218", "Payment due Friday", "Approved by Nadia"])
+            rotated = root / "rotated.png"
+            with Image.open(source) as upright:
+                upright.transpose(Image.Transpose.ROTATE_270).save(rotated)
+            record = extract_text(rotated)[0]
+            self.assertEqual(record["text"].splitlines(), ["Reference 47218", "Payment due Friday", "Approved by Nadia"])
+            first_box = record["lines"][0]["box"]
+            self.assertGreater(first_box[1][1], first_box[0][1])
+
+    def test_rotated_pdf_with_searchable_header_gets_scan_text_without_moving_links(self):
+        from ocr_engine import ocr_document
+        from pdf_tools import process_pdf
+        from reportlab.pdfgen.canvas import Canvas
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            scan = _scan(root / "panel.png", ["Reference 47218", "Payment due Friday"])
+            source = root / "original.pdf"
+            pdf = Canvas(str(source), pagesize=(600, 400))
+            header = "This searchable heading should be preserved"
+            pdf.drawString(70, 365, header)
+            pdf.linkURL("https://example.com", (70, 360, 312, 380))
+            pdf.drawImage(str(scan), 70, 30, width=448, height=324)
+            pdf.save()
+            rotated = process_pdf([source], root / "rotated.pdf", "rotate")
+            searchable = ocr_document(rotated, root, "PDF")
+            with PdfReader(rotated) as before, PdfReader(searchable) as after:
+                original_page, page = before.pages[0], after.pages[0]
+                self.assertEqual(page.rotation, 90)
+                self.assertEqual(page.cropbox, original_page.cropbox)
+                self.assertEqual(page["/Annots"][0].get_object()["/Rect"], original_page["/Annots"][0].get_object()["/Rect"])
+                result = page.extract_text()
+                self.assertEqual(result.count(header), 1)
+                self.assertIn("Reference 47218", result)
+                self.assertIn("Payment due Friday", result)
+
     def test_image_to_text_json_and_searchable_pdf(self):
         from ocr_engine import ocr_document
         with tempfile.TemporaryDirectory() as td:
@@ -95,7 +137,9 @@ class OcrTests(unittest.TestCase):
             searchable = ocr_document(scan, root, "PDF")
             self.assertIn("Campaign results", PdfReader(searchable).pages[0].extract_text())
             # Already-searchable pages are read from their text layer, not re-recognized.
-            records = extract_text(searchable)
+            with patch("ocr_engine.recognize_image") as recognize:
+                records = extract_text(searchable)
+            recognize.assert_not_called()
             self.assertFalse(records[0]["ocr"])
             self.assertIn("Quarter three", records[0]["text"])
             # Document conversion falls back to OCR for scans.

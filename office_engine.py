@@ -64,8 +64,7 @@ def render_office(source: Path, destination: Path, target: str,
         raise ValueError(f"{source.suffix} cannot be converted to {target}. Choose: {', '.join(office_targets(source))}")
     engine = find_libreoffice()
     if not engine:
-        raise RuntimeError("Office engine is missing. Run setup_studio.ps1 or install LibreOffice; "
-                           "you can also set SHADOW_LIBREOFFICE to its soffice executable.")
+        raise RuntimeError("Office engine is missing. Download Office conversion in Preferences → Extra features, or install LibreOffice separately.")
     with tempfile.TemporaryDirectory(prefix="shadow-office-") as td:
         root = Path(td)
         # A unique writable profile prevents parallel jobs or an open desktop

@@ -8,16 +8,19 @@ Nothing is downloaded during a conversion.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 import io
 import json
 import math
 from pathlib import Path
+import re
 import tempfile
 import threading
 from typing import Callable
+from unicodedata import normalize
 
-from studio_runtime import check_cancel, model_directory
+from studio_runtime import check_cancel, model_file
 from utils import publish_output_file, release_output_path, reserve_output_path
 
 OCR_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
@@ -73,18 +76,14 @@ _TO_UNICODE = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap "
 class OcrLine:
     text: str
     score: float
-    box: tuple[tuple[float, float], ...]  # four corners in image pixels, clockwise from top-left
-
-
-def ocr_model_directory() -> Path:
-    return model_directory() / "ocr"
+    box: tuple[tuple[float, float], ...]  # image pixels, clockwise from the start of the text line
 
 
 def ocr_language_ready(language: str) -> bool:
     if language not in OCR_LANGUAGES:
         return False
     name = OCR_LANGUAGES[language]
-    return name is None or (ocr_model_directory() / name).is_file()
+    return name is None or model_file(Path("ocr") / name).is_file()
 
 
 def available_ocr_languages() -> list[str]:
@@ -104,10 +103,10 @@ def _engine(language: str):
                                      "EngineConfig.onnxruntime.inter_op_num_threads": 1}
         name = OCR_LANGUAGES[language]
         if name is not None:
-            model = ocr_model_directory() / name
+            model = model_file(Path("ocr") / name)
             if not model.is_file():
                 raise RuntimeError(f"The {language} OCR model is not installed. "
-                                   "Add it in Studio Tools → Models, or run setup_studio.ps1.")
+                                   "Download it in Preferences → Extra features.")
             params["Rec.model_path"] = str(model)
         _engines[language] = RapidOCR(params=params)
     return _engines[language]
@@ -122,32 +121,67 @@ def recognize_image(image, language: str = DEFAULT_OCR_LANGUAGE,
     while not _ocr_lock.acquire(timeout=0.1):
         check_cancel(cancel_check)
     try:
-        result = _engine(language)(pixels)
+        engine = _engine(language)
+        result = engine(pixels, use_det=True, use_cls=True, use_rec=True)
+        if result.boxes is None or result.txts is None:
+            return []
+        lines = [OcrLine(str(text), float(score), tuple((float(x), float(y)) for x, y in box))
+                 for box, text, score in zip(result.boxes, result.txts, result.scores) if str(text).strip()]
+        turns = _page_orientation(image, lines, engine, cancel_check)
     finally:
         _ocr_lock.release()
-    if result.boxes is None or result.txts is None:
-        return []
-    lines = [OcrLine(str(text), float(score), tuple((float(x), float(y)) for x, y in box))
-             for box, text, score in zip(result.boxes, result.txts, result.scores) if str(text).strip()]
-    return _reading_order(lines)
+    return [replace(line, box=line.box[turns:] + line.box[:turns]) for line in _reading_order(lines, turns)]
 
 
-def _reading_order(lines: list[OcrLine]) -> list[OcrLine]:
+def _page_orientation(image, lines, engine, cancel_check):
+    """Use a few confident text lines to establish the page's reading direction."""
+    import numpy as np
+    from PIL import Image
+
+    votes = Counter()
+    candidates = sorted(lines, key=lambda line: (line.score, len(line.text)), reverse=True)[:5]
+    for line in candidates:
+        check_cancel(cancel_check)
+        if line.score < 0.65 or len(line.text.strip()) < 4:
+            continue
+        x, y = zip(*line.box)
+        width, height = max(x) - min(x), max(y) - min(y)
+        tall = height > 1.6 * width
+        if not tall and width < 1.6 * height:
+            continue
+        # A vertical CJK line is sometimes intentional, even on an upright page.
+        if tall and any("\u3040" <= char <= "\u30ff" or "\u3400" <= char <= "\u9fff" for char in line.text):
+            continue
+        box = (math.floor(min(x)), math.floor(min(y)), math.ceil(max(x)), math.ceil(max(y)))
+        with image.crop(box) as crop:
+            sample = np.array(crop.convert("RGB"))
+        if tall:
+            sample = np.ascontiguousarray(np.rot90(sample))
+        result = engine(sample, use_det=False, use_cls=True, use_rec=False)
+        for label, score in getattr(result, "cls_res", None) or []:
+            if label in {"0", "180"} and score >= 0.9:
+                votes[int(tall) + (2 if label == "180" else 0)] += 1
+    winner = votes.most_common(1)
+    return winner[0][0] if winner and winner[0][1] > sum(votes.values()) / 2 else 0
+
+
+def _reading_order(lines: list[OcrLine], turns: int = 0) -> list[OcrLine]:
     """Top-to-bottom rows, left-to-right inside a row."""
-    def top(line):
-        return min(y for _, y in line.box)
-
-    def height(line):
-        return max(y for _, y in line.box) - top(line)
+    def bounds(line):
+        x, y = zip(*line.box)
+        return ((min(y), max(y), min(x)), (-max(x), -min(x), min(y)),
+                (-max(y), -min(y), -max(x)), (min(x), max(x), -max(y)))[turns]
 
     ordered: list[OcrLine] = []
     row: list[OcrLine] = []
-    for line in sorted(lines, key=top):
-        if row and top(line) - top(row[0]) > 0.6 * max(height(row[0]), 1):
-            ordered.extend(sorted(row, key=lambda item: min(x for x, _ in item.box)))
-            row = []
+    for line in sorted(lines, key=lambda item: bounds(item)[0]):
+        if row:
+            first_top, first_bottom, _ = bounds(row[0])
+            if bounds(line)[0] - first_top > 0.6 * max(first_bottom - first_top, 1):
+                ordered.extend(sorted(row, key=lambda item: bounds(item)[2]))
+                row = []
         row.append(line)
-    ordered.extend(sorted(row, key=lambda item: min(x for x, _ in item.box)))
+    ordered.extend(sorted(row, key=lambda item: bounds(item)[2]))
     return ordered
 
 
@@ -160,7 +194,13 @@ def _open_frames(source: Path):
     from PIL import Image, ImageOps, ImageSequence
     with Image.open(source) as opened:
         for frame in ImageSequence.Iterator(opened):
-            image = ImageOps.exif_transpose(frame).convert("RGB")
+            oriented = ImageOps.exif_transpose(frame)
+            if "A" in oriented.getbands() or "transparency" in oriented.info:
+                transparent = oriented.convert("RGBA")
+                image = Image.new("RGB", transparent.size, "white")
+                image.paste(transparent, mask=transparent.getchannel("A"))
+            else:
+                image = oriented.convert("RGB")
             dpi = opened.info.get("dpi", (0, 0))[0] or 0
             yield image, float(dpi) if 50 <= float(dpi) <= 1200 else 200.0
 
@@ -213,7 +253,7 @@ def _text_overlay(width: float, height: float, lines: list[OcrLine], scale: floa
                 NameObject("/Supplement"): NumberObject(0)}),
             NameObject("/FontDescriptor"): writer._add_object(descriptor),
             NameObject("/DW"): NumberObject(500),
-            NameObject("/CIDToGIDMap"): writer._add_object(cid_map),
+            NameObject("/CIDToGIDMap"): writer._add_object(cid_map.flate_encode()),
         })
         font = DictionaryObject({
             NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type0"),
@@ -238,34 +278,74 @@ def _render_scale(width: float, height: float, dpi: int) -> float:
     return min(dpi / 72, _MAX_RENDER_SIDE / max(width, height, 1))
 
 
+def _new_ocr_lines(existing: str, lines: list[OcrLine]) -> list[OcrLine]:
+    def normalized(text):
+        return " ".join(re.findall(r"[^\W_]+", normalize("NFKC", text).casefold()))
+
+    existing_words = f" {normalized(existing)} "
+    previous_matches: Counter[str] = Counter()
+    new = []
+    for line in lines:
+        words = normalized(line.text)
+        if words and previous_matches[words] < existing_words.count(f" {words} "):
+            previous_matches[words] += 1
+        else:
+            new.append(line)
+    return new
+
+
+def _has_shadow_ocr_layer(page) -> bool:
+    resources = page.get("/Resources")
+    if resources is None or not hasattr(resources.get_object(), "get"):
+        return False
+    fonts = resources.get_object().get("/Font")
+    if fonts is None or not hasattr(fonts.get_object(), "values"):
+        return False
+    for reference in fonts.get_object().values():
+        font = reference.get_object()
+        if hasattr(font, "get") and font.get("/BaseFont") == "/ShadowGlyphless":
+            return True
+    return False
+
+
 def _recognize_pdf_pages(source: Path, pages: str, language: str, dpi: int, force: bool,
                          cancel_check, progress):
     """Yield (index, page_text, lines, scale) for each requested page.
 
     ``lines`` is None for a page that already has a text layer and was left alone.
     """
-    from pdf_tools import parse_pages, read_pdf, render_pdf_page
+    from pdf_tools import has_large_pdf_image, parse_pages, read_pdf, render_pdf_page
     reader = read_pdf(source)
     indices = parse_pages(pages, len(reader.pages))
     for position, index in enumerate(indices, 1):
         check_cancel(cancel_check)
-        existing = (reader.pages[index].extract_text() or "").strip()
-        if not force and len(existing) >= _TEXT_PAGE_THRESHOLD:
+        page = reader.pages[index]
+        existing = (page.extract_text() or "").strip()
+        if not force and existing and (_has_shadow_ocr_layer(page) or (
+            len(existing) >= _TEXT_PAGE_THRESHOLD and not has_large_pdf_image([page], cancel_check, minimum_pixels=120_000)
+        )):
             yield index, existing, None, 1.0
             continue
         if progress:
             progress(f"Recognizing page {position} of {len(indices)}…")
-        box = reader.pages[index].cropbox
+        box = page.cropbox
         scale = _render_scale(float(box.width), float(box.height), dpi)
         image, _ = render_pdf_page(source, index, scale=min(scale, 4))
         try:
             # render_pdf_page may lower the scale for oversized pages.
-            actual = image.width / max(float(box.width), 1) if reader.pages[index].rotation % 180 == 0 \
+            actual = image.width / max(float(box.width), 1) if page.rotation % 180 == 0 \
                 else image.width / max(float(box.height), 1)
             lines = recognize_image(image, language, cancel_check)
         finally:
             image.close()
-        yield index, lines_to_text(lines), lines, actual
+        if existing and not force:
+            lines = _new_ocr_lines(existing, lines)
+            if not lines:
+                yield index, existing, None, actual
+                continue
+            yield index, f"{existing}\n{lines_to_text(lines)}", lines, actual
+        else:
+            yield index, lines_to_text(lines), lines, actual
 
 
 def extract_text(source: Path, language: str = DEFAULT_OCR_LANGUAGE, pages: str = "all", dpi: int = 200,
@@ -306,16 +386,17 @@ def _searchable_pdf(source: Path, temporary: Path, language: str, pages: str, dp
                 if not lines:
                     continue
                 page = writer.pages[index]
-                # The render is upright; make the page content upright too so
-                # image pixels and PDF coordinates share one orientation.
-                if page.rotation:
-                    page.transfer_rotation_to_content()
                 box = page.cropbox
-                overlay = PdfReader(io.BytesIO(_text_overlay(float(box.width), float(box.height), lines, scale))).pages[0]
-                if float(box.left) or float(box.bottom):
-                    from pypdf import Transformation
-                    overlay.add_transformation(Transformation().translate(float(box.left), float(box.bottom)))
-                page.merge_page(overlay)
+                width, height = float(box.width), float(box.height)
+                left, bottom = float(box.left), float(box.bottom)
+                turns = (page.rotation % 360) // 90
+                render_width, render_height = (height, width) if turns % 2 else (width, height)
+                overlay = PdfReader(io.BytesIO(_text_overlay(render_width, render_height, lines, scale))).pages[0]
+                # Map display coordinates back to the original page. Its rotation,
+                # annotations and page geometry are independent of the text layer.
+                matrix = ((1, 0, 0, 1, left, bottom), (0, 1, -1, 0, left + width, bottom),
+                          (-1, 0, 0, -1, left + width, bottom + height), (0, -1, 1, 0, left, bottom + height))[turns]
+                page.merge_transformed_page(overlay, matrix)
                 recognized += 1
             with temporary.open("wb") as stream:
                 writer.write(stream)

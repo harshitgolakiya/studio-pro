@@ -201,6 +201,29 @@ class PreviewDialogIntegrationTests(unittest.TestCase):
             self.assertIn("output", dialog.probe_lbl.cget("text"))
             dialog.destroy()
 
+    def test_cutout_background_can_be_changed_without_altering_output(self) -> None:
+        from converter import ConversionResult
+        from preview_modal import ImagePreviewDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "subject.png"
+            cutout = Path(tmp) / "cutout.png"
+            Image.new("RGB", (32, 16), "red").save(src)
+            Image.new("RGBA", (32, 16), (255, 0, 0, 128)).save(cutout)
+            original_file = cutout.read_bytes()
+            result = ConversionResult(src, cutout, src.stat().st_size, len(original_file), "", "Completed")
+            dialog = ImagePreviewDialog(self.root, src, result, native_output=True,
+                                        output_label="CUTOUT", cutout_preview=True)
+            try:
+                self.assertEqual(dialog.canvas.cget("bg"), "#f4f4f5")
+                dialog._set_cutout_background("Dark")
+                dialog._native_zoom()
+                self.assertEqual(dialog.canvas.cget("bg"), "#19191d")
+                self.assertEqual(cutout.read_bytes(), original_file)
+                self.assertEqual(dialog.conv_pil.getpixel((0, 0)), (255, 0, 0, 128))
+            finally:
+                dialog.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

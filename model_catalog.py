@@ -147,7 +147,8 @@ def catalog() -> list[ModelEntry]:
     speech = speech_model()
     if speech:
         entries.insert(0, ModelEntry(FEATURE_KEY, "speech-ai", f"{speech.name} · Ollama",
-                                     f"{speech.language} · Offline", speech.size_mb, "ollama-speech", ""))
+                                     f"{speech.language} · Offline", speech.size_mb, "ollama-speech",
+                                     speech.manifest_path.as_posix()))
     office = office_download()
     if office:
         entries.insert(0, ModelEntry("office-libreoffice", "office", "Office conversion — LibreOffice",
@@ -197,10 +198,6 @@ def entry_path(entry: ModelEntry) -> Path:
 
 
 def is_installed(entry: ModelEntry) -> bool:
-    if entry.kind == "speech-ai":
-        from ollama_speech import speech_model
-        speech = speech_model()
-        return speech is not None and speech.manifest.is_file()
     if entry.kind == "office":
         return entry_path(entry).is_file()
     return _ready(entry, entry_path(entry))

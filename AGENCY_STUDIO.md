@@ -22,7 +22,7 @@ Office/PDF tools, voice generation, and media conversion remain available.
 
 | Area | Available operations |
 | --- | --- |
-| Office | Native DOC/DOCX/ODT, PPT/PPTX/ODP, XLS/XLSX/ODS conversions through bundled LibreOffice; PDF export; find/replace; document properties; open in the editor |
+| Office | Native DOC/DOCX/ODT, PPT/PPTX/ODP, XLS/XLSX/ODS conversions through optional LibreOffice; PDF export; find/replace; document properties; open in the editor |
 | PDF | Page operations, rendering, positioned editable export, tables, passwords, flattened redaction, form inspection/fill, identity creation, signing/verification, repair |
 | OCR | Images and scanned PDFs to text or searchable PDF; page ranges, DPI, language scripts, force recognition |
 | Data | CSV/TSV/JSON/JSONL/XML/YAML/XLSX, cleanup, schemas, validation, all-sheet export |
@@ -41,13 +41,30 @@ and JSON mappings where needed. Results show output paths and detailed reports.
 
 ## Runtime assets
 
-The current Windows desktop stages LibreOffice, FFmpeg, Ghostscript, and **40
-installed catalog entries**: English and multilingual base transcription, one
-natural voice pack with four US/UK female/male choices,
-additional OCR scripts, 25 translation pairs, speaker models, isolation, and CMYK
-profile assets. The catalog contains 44 entries; larger transcription models remain optional in
-Models. Installed assets run locally; selecting Install explicitly downloads a
-model. Model cards, provenance, and upstream notices are retained.
+Windows and macOS builds bundle FFmpeg, PDF and print support, and staged core
+speech assets. **Preferences → Extra features → Office conversion** downloads a
+verified LibreOffice package or uses an existing installation. Translation and OCR scripts are available
+individually under **Preferences → Extra features**. The catalog also offers larger
+transcription models and voices. The app displays the approximate download size
+before installation. Downloaded models stay in the user's application data on
+packaged builds and work offline after installation. Source builds use `vendor/models`.
+`SHADOW_MODEL_DIR` can override the model location.
+
+For supported Extra features, **Save file…** copies an installed model or saves a
+verified upstream download. Move the file to the other computer and choose
+**Install from file…** in Extra features. This supports individually checksummed
+AI image and OCR models, and LibreOffice installers. Choose the destination
+platform when saving LibreOffice. Installation checks the file against Shadow’s
+catalog and runs offline.
+
+Open **Local AI** in the sidebar for writing, questions, and text attachments.
+**Enable Local AI** uses a compatible Ollama installation or downloads a verified
+portable runtime, then downloads the starter text model if needed. The runtime and
+model are optional downloads outside the Shadow installer. Shadow can start its
+own Ollama server bound to loopback with cloud features disabled. It checks that
+status before processing any content. **Clean up transcript** and **Summarize
+text** also work on TXT, Markdown, SRT and VTT files. Subtitle cleanup retains
+cue times, order and speaker labels. These file tools write separate outputs.
 
 ## Source setup on Windows
 
@@ -61,8 +78,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup_studio.ps1 -Python '
 ```
 
 Print runtime setup uses 7-Zip to unpack the verified Ghostscript distribution.
-The Windows setup supports a verified LibreOffice mirror if the primary download
-fails. Assets can live on another drive through directory junctions.
+Windows source setup extracts a verified LibreOffice MSI from The Document
+Foundation’s archive. Assets can live on another drive through directory junctions.
 
 ## CLI and automation
 
@@ -108,9 +125,9 @@ $env:SHADOW_TEST_FULL_STUDIO='1'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_agency_release.ps1 -WorkRoot 'D:\Shadow-Agency-Studio-Build\release'
 ```
 
-The release script builds the executable, requires all 11 packaged engine checks
+The release script builds the executable, requires all packaged engine checks
 to pass, compiles the Inno Setup installer, and writes a SHA256 and JSON receipt.
-Checks exercise real Office export, PDF rendering and signing, speech, audio, OCR,
+Checks exercise real Office export, PDF rendering, compression, and signing, speech, audio, OCR,
 translation, structured data, encrypted archives, print, and project delivery.
 CI workflows perform source and packaged checks for Windows and both macOS
 architectures before uploading installers. Reports establish readiness for each
@@ -175,10 +192,10 @@ application imports, so helper processes perform their own work and the packaged
 app exits cleanly after its checks. The successful matrix is recorded at:
 https://github.com/harshitgolakiya/studio-pro/actions/runs/37070302401
 
-The Mac builds bundle LibreOffice, FFmpeg, Ghostscript, base English/multilingual
-transcription, an English voice, speaker/isolation models, a CMYK profile, and
-Spanish-to-English translation. Additional voices, OCR scripts, translation
-pairs, and larger transcription models can be installed through Models.
+The Mac builds verified above included LibreOffice, FFmpeg, Ghostscript, base
+English and multilingual transcription, an English voice, speaker and isolation
+models, a CMYK profile, and Spanish-to-English translation. See Runtime assets
+for the current packaging policy.
 Mac apps are ad-hoc signed. Apple Developer signing and notarization require
 the account's certificate and credentials, which are not configured in this repo.
 

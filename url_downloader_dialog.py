@@ -14,6 +14,8 @@ from accessibility import enable_keyboard_navigation
 from font_loader import DISPLAY_FONT
 from settings import load_settings, update_setting
 from url_downloader import (
+    AuthenticationRequiredError,
+    BrowserCookieError,
     DownloadCancelledError,
     HAS_YT_DLP,
     MembersOnlyError,
@@ -37,7 +39,7 @@ AUDIO_QUALITIES = [
 
 COOKIE_OPTIONS = [
     "None (Public Streams)",
-    "Auto-Detect Browser (Edge / Chrome)",
+    "Automatic (Edge if needed)",
     "Microsoft Edge",
     "Google Chrome",
     "Mozilla Firefox",
@@ -80,9 +82,11 @@ class URLDownloaderDialog(ctk.CTkToplevel):
         self.output_dir_var = tk.StringVar(value=out_dir)
 
         # Persistent Cookies / Auth settings
-        saved_cookie_source = self.settings.get("stream_cookie_source", COOKIE_OPTIONS[1])
+        saved_cookie_source = self.settings.get("stream_cookie_source", COOKIE_OPTIONS[0])
+        if saved_cookie_source == "Auto-Detect Browser (Edge / Chrome)":
+            saved_cookie_source = "Automatic (Edge if needed)"
         if saved_cookie_source not in COOKIE_OPTIONS:
-            saved_cookie_source = COOKIE_OPTIONS[1]
+            saved_cookie_source = COOKIE_OPTIONS[0]
         self.cookie_source_var = tk.StringVar(value=saved_cookie_source)
         self.cookie_file_var = tk.StringVar(value=self.settings.get("stream_cookie_file", ""))
 
@@ -217,7 +221,7 @@ class URLDownloaderDialog(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             auth_frame,
-            text="Required for Member-Only content",
+            text="For streams that require sign-in",
             font=ctk.CTkFont(size=10),
             text_color=(MUTED_LIGHT, MUTED_DARK),
         ).pack(side="left")
@@ -422,7 +426,12 @@ class URLDownloaderDialog(ctk.CTkToplevel):
         audio_only = "Audio" in self.format_var.get()
         quality_preset = self.quality_var.get()
         cookies_source = self.cookie_source_var.get()
-        cookie_file = self.cookie_file_var.get().strip() or None
+        cookie_file = None
+        if cookies_source == "Custom cookies.txt File":
+            cookie_file = self.cookie_file_var.get().strip()
+            if not cookie_file or not Path(cookie_file).is_file():
+                messagebox.showwarning("Cookie File Required", "Select an existing cookies.txt file.", parent=self)
+                return
 
         self.cancel_event.clear()
         self.alert_card.pack_forget()
@@ -450,9 +459,13 @@ class URLDownloaderDialog(ctk.CTkToplevel):
                 self._ui_events.post(lambda: self._on_success(result_path))
             except DownloadCancelledError:
                 self._ui_events.post(self._on_cancelled)
-            except MembersOnlyError as mem_err:
-                message = str(mem_err)
-                self._ui_events.post(lambda: self._on_members_error(message))
+            except AuthenticationRequiredError as exc:
+                message = str(exc)
+                members_only = isinstance(exc, MembersOnlyError)
+                self._ui_events.post(lambda: self._on_auth_error(message, members_only))
+            except BrowserCookieError as exc:
+                message = str(exc)
+                self._ui_events.post(lambda: self._on_error(message, browser_cookie_error=True))
             except Exception as exc:
                 message = str(exc)
                 self._ui_events.post(lambda: self._on_error(message))
@@ -504,11 +517,12 @@ class URLDownloaderDialog(ctk.CTkToplevel):
         self.download_btn.configure(state="normal")
         self.cancel_btn.configure(state="disabled")
 
-    def _on_members_error(self, err_msg: str) -> None:
+    def _on_auth_error(self, err_msg: str, members_only: bool) -> None:
         if self._closed:
             return
         self.progress_val.set(0.0)
-        self.status_var.set("🔒 Channel Members-Only Video — Authentication required")
+        title = "Channel Membership Required" if members_only else "Sign-in Required"
+        self.status_var.set(title)
         self.download_btn.configure(state="normal")
         self.cancel_btn.configure(state="disabled")
 
@@ -517,29 +531,19 @@ class URLDownloaderDialog(ctk.CTkToplevel):
             border_color=(BORDER_LIGHT, BORDER_DARK),
         )
         self.alert_title.configure(
-            text="🔒 Channel Members-Only Video Detected",
+            text=title,
             text_color=(ACCENT_TEXT_LIGHT, ACCENT_TEXT_DARK),
         )
+        guidance = "Under 'Cookies / Auth', select a browser signed in to an account with access, or select a cookies.txt file."
         self.alert_body.configure(
-            text=(
-                "This video is exclusive to channel members. Even though you are a member in your browser, "
-                "YouTube requires your active membership cookies to stream.\n\n"
-                "👉 Quick Fix:\n"
-                "1. Under 'Cookies / Auth' above, select your browser (Edge / Chrome / Firefox) or 'Custom cookies.txt File'.\n"
-                "2. If Chrome locks its live store, export your cookies using the free Chrome/Edge extension 'Get cookies.txt locally' and select the file."
-            ),
+            text=guidance,
             text_color=(ACCENT_TEXT_LIGHT, ACCENT_TEXT_DARK),
         )
         self.alert_card.pack(fill="x", pady=(0, 10), before=self.status_label.master.winfo_children()[-1])
 
-        messagebox.showwarning(
-            "Members-Only Video",
-            "This video requires channel membership authentication.\n\n"
-            "Please select your browser or a cookies.txt file under 'Cookies / Auth' to download.",
-            parent=self,
-        )
+        messagebox.showwarning(title, f"{err_msg}\n\n{guidance}", parent=self)
 
-    def _on_error(self, err_msg: str) -> None:
+    def _on_error(self, err_msg: str, browser_cookie_error: bool = False) -> None:
         if self._closed:
             return
         self.progress_val.set(0.0)
@@ -547,26 +551,21 @@ class URLDownloaderDialog(ctk.CTkToplevel):
         self.download_btn.configure(state="normal")
         self.cancel_btn.configure(state="disabled")
 
-        is_cookie_locked = "cookie store locked" in err_msg.lower() or "dpapi" in err_msg.lower() or "could not copy" in err_msg.lower()
-        if is_cookie_locked:
+        if browser_cookie_error:
             self.alert_card.configure(
                 fg_color=(SELECTION_LIGHT, SELECTION_DARK),
                 border_color=(DANGER_DARK, BORDER_DARK),
             )
             self.alert_title.configure(
-                text="🔑 Browser Cookie Database Locked",
+                text="Browser Cookies Unavailable",
                 text_color=(DANGER_LIGHT, ACCENT_TEXT_DARK),
             )
             self.alert_body.configure(
-                text=(
-                    "Windows or Chrome has locked the live browser cookie file while the browser is running.\n\n"
-                    "👉 Fix: Close your browser and retry, OR export cookies to 'cookies.txt' (using 'Get cookies.txt locally') "
-                    "and select 'Custom cookies.txt File' under 'Cookies / Auth'."
-                ),
+                text=err_msg,
                 text_color=(ACCENT_TEXT_LIGHT, ACCENT_TEXT_DARK),
             )
             self.alert_card.pack(fill="x", pady=(0, 10), before=self.status_label.master.winfo_children()[-1])
-            messagebox.showwarning("Browser Cookies Locked", err_msg, parent=self)
+            messagebox.showwarning("Browser Cookies Unavailable", err_msg, parent=self)
         else:
             self.alert_card.configure(
                 fg_color=(DANGER_SURFACE_LIGHT, DANGER_SURFACE_DARK),

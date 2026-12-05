@@ -91,7 +91,7 @@ class SpeakerLabelTests(unittest.TestCase):
             source.write_bytes(b"audio")
             with self.assertRaises(RuntimeError) as caught:
                 detect_speakers(source)
-            self.assertIn("Models", str(caught.exception))
+            self.assertIn("Preferences → Extra features", str(caught.exception))
             with self.assertRaises(RuntimeError):
                 process_audio(source, Path(td) / "out.wav", isolate_voice=True)
             with self.assertRaises(RuntimeError):
@@ -103,10 +103,21 @@ class SpeakerLabelTests(unittest.TestCase):
 
 class ModelCatalogTests(unittest.TestCase):
     def test_catalog_is_consistent(self):
-        from model_catalog import KIND_LABELS, catalog
+        from model_catalog import KIND_LABELS, catalog, entry_path
+        from ollama_speech import FEATURE_KEY, speech_model
+
         entries = catalog()
         self.assertEqual(len({e.key for e in entries}), len(entries))
-        self.assertTrue(all(e.kind in KIND_LABELS and e.marker and (e.repo or e.files or e.archive or e.bundle_archive) for e in entries))
+        self.assertTrue(all(e.kind in KIND_LABELS and e.marker for e in entries))
+        managed_speech = [e for e in entries if e.kind == "speech-ai"]
+        model = speech_model()
+        if model:
+            self.assertEqual([e.key for e in managed_speech], [FEATURE_KEY])
+            self.assertEqual(entry_path(managed_speech[0]) / managed_speech[0].marker, model.manifest)
+        else:
+            self.assertEqual(managed_speech, [])
+        self.assertTrue(all(e.repo or e.files or e.archive or e.bundle_archive
+                            for e in entries if e.kind != "speech-ai"))
         self.assertTrue({"whisper", "voice", "translation", "diarization", "denoise", "color"} <= {e.kind for e in entries})
 
     def test_install_verify_remove_and_bad_checksum(self):
@@ -134,6 +145,39 @@ class ModelCatalogTests(unittest.TestCase):
                                  files=(((Path(td) / "absent.bin").as_uri(), "o.bin"),))
             with self.assertRaises(RuntimeError):
                 install(offline)
+
+    def test_packaged_models_use_writable_storage_and_keep_bundled_speech(self):
+        from model_catalog import find_entry, install, is_bundled, remove
+        from speech_engine import available_whisper_models
+        from translation_engine import installed_pairs
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bundle = root / "bundle"
+            appdata = root / "data"
+            speech = bundle / "vendor" / "models" / "whisper-base.en"
+            speech.mkdir(parents=True)
+            (speech / "model.bin").touch()
+            entry = find_entry("translate-es-en")
+
+            def write_model_file(_url, destination, **_kwargs):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.touch()
+
+            with patch.dict(os.environ, {"SHADOW_MODEL_DIR": ""}), \
+                 patch("studio_runtime.sys.frozen", True, create=True), \
+                 patch("studio_runtime.resource_root", return_value=bundle), \
+                 patch("settings.get_app_data_dir", return_value=appdata), \
+                 patch("model_catalog._repository_files", return_value=["model.bin", "source.spm", "target.spm"]), \
+                 patch("model_catalog._download", side_effect=write_model_file):
+                self.assertEqual(installed_pairs(), [])
+                self.assertEqual(available_whisper_models()["base.en"], speech)
+                self.assertTrue(is_bundled(find_entry("whisper-base.en")))
+                self.assertEqual(install(entry), appdata / "models" / "translation" / "es-en")
+                self.assertEqual(installed_pairs(), [("es", "en")])
+                remove(entry)
+                self.assertEqual(installed_pairs(), [])
+                self.assertTrue((speech / "model.bin").is_file())
 
 
 @unittest.skipUnless(os.environ.get("SHADOW_TEST_FULL_STUDIO") == "1", "Set SHADOW_TEST_FULL_STUDIO=1 for actual local engines")

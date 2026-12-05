@@ -260,7 +260,7 @@ def open_in_editor(source: Path) -> None:
         raise FileNotFoundError("The selected document no longer exists")
     engine = find_libreoffice()
     if not engine:
-        raise RuntimeError("Office engine is missing. Run setup_studio.ps1 or install LibreOffice.")
+        raise RuntimeError("Office engine is missing. Download Office conversion in Preferences → Extra features, or install LibreOffice separately.")
     executable = Path(engine)
     # soffice.com is the console launcher; the editor window belongs to soffice.exe.
     if executable.name.lower() == "soffice.com" and executable.with_suffix(".exe").is_file():
