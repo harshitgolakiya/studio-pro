@@ -173,6 +173,15 @@ def _markdown_to_txt(md_text: str) -> str:
     return "\n".join(cleaned_lines).strip() + "\n"
 
 
+def to_plain_text(source_path: Path, cancel_check: Callable[[], bool] | None = None) -> str:
+    """Read a document's text without carrying over Markdown formatting."""
+    text = to_markdown(source_path, cancel_check)
+    if source_path.suffix.lower() in {".txt", ".csv", ".tsv"}:
+        return text
+    check_cancel(cancel_check)
+    return _markdown_to_txt(text)
+
+
 def _markdown_to_pdf_bytes(md_text: str) -> bytes:
     import io
 

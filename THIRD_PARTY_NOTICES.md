@@ -35,3 +35,37 @@ The application EULA does not replace their license terms.
 Model download provenance is recorded by `setup_model_notices.py` in
 `vendor/models/licenses/catalog.json`. Optional downloads use the catalog's
 published source URLs and retain downloaded notices alongside their assets.
+
+Optional Background removal downloads the U²-Netp ONNX weights from the rembg
+project. Inference uses the already installed ONNX Runtime and runs locally.
+Upstream model and license: https://github.com/xuebinqin/U-2-Net
+Download source and model integration: https://github.com/danielgatis/rembg
+
+High-detail Background removal uses BiRefNet General Lite with the ONNX export
+from the rembg project. The MIT notice is bundled in `licenses/BiRefNet-MIT.txt`.
+Original weights and license: https://huggingface.co/ZhengPeng7/BiRefNet_lite
+Model conversion: https://github.com/danielgatis/rembg
+
+Optional AI Restore downloads an ONNX conversion of Real-ESRGAN General x4v3.
+The BSD-3-Clause notice is bundled in `licenses/Real-ESRGAN-BSD-3-Clause.txt`.
+Original project: https://github.com/xinntao/Real-ESRGAN
+Model conversion: https://huggingface.co/thisismert/real-esrgan-onnx
+
+Optional Object removal uses the quantized LaMa 512 ONNX conversion by g-ronimo.
+LaMa was introduced by Roman Suvorov and colleagues at WACV 2022. The Apache 2.0
+license is bundled in `licenses/LaMa-Apache-2.0.txt`. The upstream model was
+trained on Places2 by Bolei Zhou and colleagues.
+Research and original project: https://github.com/advimman/lama
+Model conversion: https://huggingface.co/g-ronimo/lama
+Training dataset attribution: https://places2.csail.mit.edu/
+
+Optional Local AI setup can download Ollama’s official portable runtime and the
+Qwen2.5 1.5B starter model. These downloads retain their upstream licenses.
+Runtime: https://github.com/ollama/ollama
+Starter model: https://ollama.com/library/qwen2.5:1.5b
+
+Optional AI Text to Speech downloads Liquid AI LFM3 Audio (LFM Open License
+v1.0) on supported Windows devices or the Gradium Phonon 31M English model
+(Apache 2.0) on Apple silicon. Models are downloaded from Ollama on request.
+- LFM3 Audio: https://ollama.com/library/lfm3-audio:2b-q4_K_M
+- Phonon 31M English: https://ollama.com/library/phonon:31m-en

@@ -8,7 +8,7 @@ from tool_search import search_tools
 from agency_roles import ROLE_TOOLS
 
 SECTIONS = {
-    'Images': ('Resize, convert and watermark', {'convert-image', 'optimize', 'plugin-codec', 'plugin-process', 'print-cmyk'}),
+    'Images': ('Resize, convert and watermark', {'convert-image', 'image-upscale', 'image-responsive', 'image-background', 'image-restore', 'image-object', 'optimize', 'plugin-codec', 'plugin-process', 'print-cmyk'}),
     'Video': ('Compress, trim and export', {'convert-video', 'trim'}),
     'Audio': ('Voiceovers, transcripts and cleanup', {'convert-audio', 'transcribe', 'speak', 'audio', 'speech-batch', 'audio-isolate'}),
     'Documents & PDF': ('Convert, edit and manage pages', set()),
@@ -20,18 +20,19 @@ SECTIONS = {
 
 
 COLLECTION_GROUPS = {
-    'Images': [('Convert & optimize', ('convert-image','optimize','preview')), ('Print & plugins', ('print-cmyk','print-import','plugin-codec','plugin-process'))],
-    'Video': [('Convert & edit', ('convert-video','trim','preview','download')), ('Audio & transcription', ('audio','audio-isolate','transcribe','speech-batch')), ('Subtitles', ('subtitle-edit','subtitle-translate'))],
+    'Images': [('Convert & optimize', ('convert-image','image-upscale','image-responsive','optimize','preview')), ('AI tools', ('image-restore','image-background','image-object')), ('Print & plugins', ('print-cmyk','print-import','plugin-codec','plugin-process'))],
+    'Video': [('Convert & edit', ('convert-video','trim','preview','download')), ('Audio & transcription', ('audio','audio-isolate','transcribe','speech-batch')), ('Subtitles', ('subtitle-edit','subtitle-translate','ai-clean-text'))],
     'Audio': [('Create & convert', ('speak','convert-audio','audio','preview')), ('Speech & transcripts', ('transcribe','speech-batch','audio-isolate'))],
     'Documents & PDF': [('Convert & edit', ('convert-document','office-edit','office-replace','text-translate','office-properties','office-set-properties')),
                        ('PDF pages', ('pdf-merge','pdf-extract','pdf-rotate','pdf-compress','pdf-images')),
                        ('Forms & signatures', ('pdf-fields','pdf-fill','pdf-identity','pdf-sign','pdf-signatures')),
                        ('Protect & repair', ('pdf-protect','pdf-unlock','pdf-redact','pdf-repair')),
                        ('Extract & print', ('ocr','pdf-tables','print-import','print-fonts','print-preflight','print-cmyk')),
+                       ('Local AI', ('ai-clean-text','ai-summarize-text')),
                        ('Read & listen', ('preview','speak'))],
     'Data': [('Convert & clean', ('data-convert','data-clean','data-export-sheets')), ('Inspect & validate', ('data-schema','data-validate'))],
     'Archives & delivery': [('Pack & extract', ('archive-create','archive-extract','archive-inspect')), ('Deliver & verify', ('delivery-create','delivery-verify','folder-manifest','folder-verify'))],
-    'Workspace': [('Projects & presets', ('projects','reviews','recipes','project-delivery')), ('Automation & publishing', ('watch','download','integrations','publish-file'))],
+    'Workspace': [('Projects & presets', ('projects','reviews','recipes','project-delivery')), ('Local AI', ('local-ai',)), ('Automation & publishing', ('watch','download','integrations','publish-file'))],
     'Settings': [('Application', ('models','engines','license','about'))],
 }
 TOOL_LABELS = {'speech-batch':'Batch transcription', 'subtitle-edit':'Edit subtitles',
@@ -55,7 +56,7 @@ def section_for(tool):
     for title, (_, keys) in SECTIONS.items():
         if tool.key in keys: return title
     if tool.group == 'Subtitles' and tool.key != 'text-translate': return 'Video'
-    if tool.group in {'PDF', 'Office', 'Subtitles', 'Print', 'OCR'} or tool.key == 'convert-document': return 'Documents & PDF'
+    if tool.group in {'PDF', 'Office', 'Subtitles', 'Print', 'OCR', 'Local AI'} or tool.key == 'convert-document': return 'Documents & PDF'
     if tool.group == 'Data': return 'Data'
     if tool.group in {'Archives', 'Delivery'}: return 'Archives & delivery'
     if tool.group == 'Setup': return 'Settings'
@@ -118,6 +119,9 @@ class FileWorkspace:
         role = app.settings.get('workspace_role', 'All teams')
         self.role = tk.StringVar(master=app, value=role if isinstance(role, str) and role in ROLE_TOOLS else 'All teams')
         self.mode = 'files'
+        self.studio_panel = None
+        self.studio_tool = None
+        self._studio_return = None
         self.converting = False
         self._signature = None
         self._render_signature = None
@@ -314,7 +318,10 @@ class FileWorkspace:
 
     def _sync_navigation(self):
         if not hasattr(self, 'nav_buttons'):return
-        name = ('Explore tools' if self.section is None else self.section) if self.mode == 'library' else 'Preferences' if self.mode == 'preferences' else 'Home' if self.mode == 'home' or not self.app.selected_files else 'Files'
+        if self.mode == 'tool':
+            name = section_for(self.studio_tool)
+        else:
+            name = ('Explore tools' if self.section is None else self.section) if self.mode == 'library' else 'Preferences' if self.mode == 'preferences' else 'Home' if self.mode == 'home' or not self.app.selected_files else 'Files'
         if getattr(self, '_active_navigation', None) == name:return
         previous = getattr(self, '_active_navigation', None)
         self._active_navigation = name
@@ -326,6 +333,13 @@ class FileWorkspace:
 
     def refresh(self):
         self._sync_navigation()
+        if self.mode == 'tool':
+            self.app._content_shell.grid_remove()
+            self.studio_panel.grid(row=1, column=1, sticky='nsew', padx=32)
+            return
+        if self.studio_panel is not None and self.studio_panel.winfo_exists():
+            self.studio_panel.grid_remove()
+        self.app._content_shell.grid()
         if hasattr(self, 'preferences'):self.preferences.grid_remove()
         has_files = bool(self.app.selected_files)
         for widget in (self.home, self.browser, self.back, self.queue, self.output, self.footer, self.result_card, self.app.settings_tabview):
@@ -363,13 +377,25 @@ class FileWorkspace:
             self.expanded = False
             self.render_tools()
 
-    def candidates(self):
+    def candidates(self, translation_ready, image_packs):
+        from model_catalog import IMAGE_MODELS
         paths = self.selected_inputs()
-        return self.tools if self.mode == 'library' else [t for t in self.tools if t.inputs(paths)]
+        return [tool for tool in self.tools
+                if (translation_ready or tool.key not in {'text-translate', 'subtitle-translate'})
+                and (tool.key not in IMAGE_MODELS or tool.key in image_packs)
+                and (self.mode == 'library' or tool.inputs(paths))]
 
     def render_tools(self):
+        from model_catalog import IMAGE_MODELS, image_model_path
+        from translation_engine import installed_pairs
+
         self._sync_navigation()
-        signature = (self.mode, self.section, self.query.get().strip().casefold(), self.expanded, tuple(self.selected_inputs()), tuple(self.favorites), self.role.get())
+        translation_ready = bool(installed_pairs())
+        installed_image_packs = {key for key in IMAGE_MODELS if image_model_path(key).is_file()}
+        if 'image-background-quality' in installed_image_packs:
+            installed_image_packs.add('image-background')
+        image_packs = frozenset(installed_image_packs)
+        signature = (self.mode, self.section, self.query.get().strip().casefold(), self.expanded, tuple(self.selected_inputs()), tuple(self.favorites), self.role.get(), translation_ready, image_packs)
         if signature == self._render_signature:return
         self._render_signature = signature
         self._layout_items = []
@@ -409,6 +435,8 @@ class FileWorkspace:
                 featured = ROLE_TOOLS[self.role.get()]
                 self.title.configure(text=self.role.get())
                 self.summary.configure(text='Shortcuts for your team. Every tool stays available in the collections.')
+            available_keys = {tool.key for tool in self.candidates(translation_ready, image_packs)}
+            featured = [key for key in featured if key in available_keys]
             if self.favorites and self.role.get() == 'All teams':self.summary.configure(text='Your favorites first. Browse a collection in the sidebar for more tools.')
             for index, key in enumerate(featured):
                 tool = next(t for t in self.tools if t.key == key)
@@ -430,7 +458,7 @@ class FileWorkspace:
             self.library_back.grid()
             self.title.configure(text='Search results' if query else self.section or 'Tools')
             self.summary.configure(text='Your shortcuts, across every collection. Click a star to remove a favorite.' if self.section == 'Favorites' else '')
-        matches = search_tools([t for t in self.candidates() if (t.key in self.favorites if self.section == 'Favorites' else query or self.section is None or in_section(t, self.section))], query)
+        matches = search_tools([t for t in self.candidates(translation_ready, image_packs) if (t.key in self.favorites if self.section == 'Favorites' else query or self.section is None or in_section(t, self.section))], query)
         if self.mode != 'library' and not query:
             priority = {'transcribe': 1, 'pdf-merge': 1, 'data-convert': 1, 'subtitle-edit': 1, 'archive-extract': 1,
                         'ocr': 2, 'audio': 2, 'trim': 2, 'speak': 3, 'preview': 4}
@@ -585,6 +613,25 @@ class FileWorkspace:
             self.app._clear_all()
             self.app._ingest_image_paths([Path(name) for name in names])
 
+    def show_studio_tool(self, tool, paths):
+        from studio_dialog import StudioToolsPanel
+
+        if self.studio_panel is None or not self.studio_panel.winfo_exists():
+            self.studio_panel = StudioToolsPanel(self.app, back=self.back_from_tool)
+        if self.studio_panel.open_tool(tool.key, paths, title=TOOL_LABELS.get(tool.key, tool.title)):
+            self.studio_tool = tool
+        if self.mode != 'tool':
+            position = self.app._content_shell._parent_canvas.yview()[0]
+            self._studio_return = (self.mode, position)
+        self.mode = 'tool'
+        self.refresh()
+
+    def back_from_tool(self):
+        self.mode, position = self._studio_return
+        self.refresh()
+        self.app.update_idletasks()
+        self.app._content_shell._parent_canvas.yview_moveto(position)
+
     def open(self, tool):
         app = self.app
         if app.conversion_running:
@@ -628,7 +675,7 @@ class FileWorkspace:
                 app.table.selection_set(app.row_ids[paths[0]])
             local[tool.key]()
             return
-        app._open_studio_tools().open_tool(tool.key, paths)
+        self.show_studio_tool(tool, paths)
 
 
 def install_workspace(app, parent, queue, header, output, footer, header_right):
@@ -680,6 +727,8 @@ def install_workspace(app, parent, queue, header, output, footer, header_right):
     nav_button(nav, 'Favorites', lambda:w.show_library('Favorites'))
     app.workspace_menu=nav_button(nav, 'Explore tools', w.show_library)
     nav_button(nav, 'History', app._open_history)
+    local_ai = next(tool for tool in w.tools if tool.key == 'local-ai')
+    nav_button(nav, 'Local AI', lambda:w.open(local_ai))
     ctk.CTkLabel(nav, text='TOOL COLLECTIONS', anchor='w', font=ctk.CTkFont(size=9, weight='bold'),
                  text_color=('#9993A6', '#757180')).pack(fill='x', padx=12, pady=(28, 10))
     for name in SECTIONS:
@@ -698,11 +747,55 @@ def install_workspace(app, parent, queue, header, output, footer, header_right):
     ctk.CTkLabel(appearance, text='Choose the light that works for you.', text_color=('#777785','#9493A3')).grid(row=1,column=0,sticky='w',padx=22,pady=(0,20))
     themes=ctk.CTkSegmentedButton(appearance, values=['Light','Dark','System'], command=app._set_theme)
     themes.set(app.theme_menu.get());themes.grid(row=0,column=1,rowspan=2,padx=22)
-    for row,(label,copy,key) in enumerate((('Voices & models','Manage your local creative engines.','models'),('Engine status','Check that your tools are ready.','engines')),3):
+    for row,(label,copy,key) in enumerate((('Extra features','Download Office, translation, voices, and AI image tools.','models'),('Engine status','Check that your tools are ready.','engines')),3):
         item=ctk.CTkFrame(w.preferences,corner_radius=14);item.grid(row=row,column=0,sticky='ew',pady=(0,12))
+        tool = next(tool for tool in w.tools if tool.key == key)
         ctk.CTkButton(item,text=label+'   ›',height=48,anchor='w',fg_color='transparent',text_color=('#282833','#F0EFF6'),
-                      command=lambda k=key:app._open_studio_tools().open_tool(k,[])).pack(fill='x',padx=12,pady=(4,0))
+                      command=lambda selected=tool:w.open(selected)).pack(fill='x',padx=12,pady=(4,0))
         ctk.CTkLabel(item,text=copy,anchor='w',text_color=('#777785','#9493A3')).pack(fill='x',padx=22,pady=(0,16))
+    def connect_elevenlabs():
+        from elevenlabs_ui import ElevenLabsDialog
+        ElevenLabsDialog(app)
+
+    elevenlabs = ctk.CTkFrame(w.preferences, corner_radius=14)
+    elevenlabs.grid(row=5, column=0, sticky='ew', pady=(0, 12))
+    ctk.CTkButton(elevenlabs, text='Connect to ElevenLabs   ›', height=48, anchor='w',
+                  fg_color='transparent', text_color=('#282833', '#F0EFF6'),
+                  command=connect_elevenlabs).pack(fill='x', padx=12, pady=(4, 0))
+    ctk.CTkLabel(elevenlabs, text='Set up your ElevenLabs API key for cloud voices in Text to Audio.',
+                 anchor='w', text_color=('#777785', '#9493A3')).pack(fill='x', padx=22, pady=(0, 16))
+
+    def backup_preferences(restore=False):
+        from tkinter import filedialog, messagebox
+        from preferences_backup import export_backup, restore_backup
+
+        options = dict(parent=app, filetypes=[('Shadow backup', '*.json')])
+        if restore:
+            name = filedialog.askopenfilename(title='Restore preferences and recipes', **options)
+            if not name or not messagebox.askyesno('Restore backup', 'Apply the saved preferences? Recipes already on this computer will be kept.', parent=app):
+                return
+        else:
+            name = filedialog.asksaveasfilename(title='Export preferences and recipes', defaultextension='.json',
+                                                initialfile='shadow-backup.json', **options)
+            if not name:
+                return
+        try:
+            if restore:
+                added, skipped = restore_backup(Path(name))
+                messagebox.showinfo('Backup restored', f'Imported {added} recipes. Kept {skipped} existing recipes. Restart Shadow to apply the preferences.', parent=app)
+            else:
+                export_backup(Path(name))
+                messagebox.showinfo('Backup saved', Path(name).name, parent=app)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror('Preferences backup', str(exc), parent=app)
+
+    backup = ctk.CTkFrame(w.preferences, corner_radius=14)
+    backup.grid(row=6, column=0, sticky='ew', pady=(0, 12))
+    ctk.CTkLabel(backup, text='Preferences & recipe backup', font=ctk.CTkFont(size=15, weight='bold')).pack(anchor='w', padx=22, pady=(16, 6))
+    buttons = ctk.CTkFrame(backup, fg_color='transparent')
+    buttons.pack(anchor='w', padx=22, pady=(0, 16))
+    ctk.CTkButton(buttons, text='Export backup', command=backup_preferences).pack(side='left', padx=(0, 8))
+    ctk.CTkButton(buttons, text='Restore backup', command=lambda: backup_preferences(True)).pack(side='left')
     def preferences():
         w.mode='preferences';w.refresh()
     nav_button(bottom,'Preferences',preferences,w._icons['Settings'])

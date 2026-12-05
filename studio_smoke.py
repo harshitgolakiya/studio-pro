@@ -64,6 +64,29 @@ def run(destination: Path) -> int:
                 raise RuntimeError("Wrong PDF page count")
             process_pdf([source], root / "pages.zip", "images")
 
+        def pdf_compression():
+            from random import Random
+            from PIL import Image
+            from pypdf import PdfReader
+            from reportlab.lib.utils import ImageReader
+            from reportlab.pdfgen.canvas import Canvas
+            from pdf_tools import process_pdf
+
+            source = root / "large scan.pdf"
+            pdf = Canvas(str(source), pagesize=(300, 360))
+            with Image.frombytes("L", (1200, 1200), Random(42).randbytes(1200 * 1200)) as scan:
+                pdf.drawImage(ImageReader(scan), 0, 0, 300, 300)
+            pdf.drawString(24, 330, "Searchable scan caption")
+            pdf.save()
+            balanced = process_pdf([source], root / "balanced.pdf", "compress", compression="Balanced")
+            strong = process_pdf([source], root / "strong.pdf", "compress", compression="Strong")
+            if not strong.stat().st_size < balanced.stat().st_size < source.stat().st_size:
+                raise RuntimeError("Compression levels did not produce progressively smaller PDFs")
+            for output in (balanced, strong):
+                with PdfReader(output) as reader:
+                    if len(reader.pages) != 1 or "Searchable scan caption" not in reader.pages[0].extract_text():
+                        raise RuntimeError("Compression changed the page count or removed searchable text")
+
         def speech():
             from speech_engine import synthesize_speech, transcribe_media
             audio = synthesize_speech("Hello. This is the agency studio. We create marketing campaigns.", root / "voice.wav")
@@ -84,8 +107,13 @@ def run(destination: Path) -> int:
                 wav.writeframes(b"\x00\x00" * 32000)
             process_audio(source, root / "delivery.mp3", "MP3", denoise=True)
 
-        check("Office DOCX/PPTX/XLSX to PDF", office)
+        from studio_runtime import find_libreoffice
+        if find_libreoffice():
+            check("Office DOCX/PPTX/XLSX to PDF", office)
+        else:
+            checks.append({"name": "Office DOCX/PPTX/XLSX to PDF", "passed": True, "skipped": "Optional Office engine is missing"})
         check("PDF rendering and page image export", pdf)
+        check("Offline PDF compression with Balanced and Strong", pdf_compression)
         check("English speech synthesis and transcription", speech)
         check("Audio normalization, denoising, and MP3 export", audio)
         def expanded_documents():
@@ -146,12 +174,11 @@ def run(destination: Path) -> int:
                 raise RuntimeError(str(result.details))
             run_action("audio-isolate", [root / "voice.wav"], root)
 
+        from translation_engine import installed_pairs, translate_texts
+        translation_pairs = installed_pairs()
+
         def translation():
-            from translation_engine import installed_pairs, translate_texts
-            pairs = installed_pairs()
-            if not pairs:
-                raise RuntimeError("No offline translation pairs installed")
-            for source, target in pairs:
+            for source, target in translation_pairs:
                 sample = "Hello world." if source == "en" else "Hola mundo." if source == "es" else "Bonjour le monde." if source == "fr" else "Hello world."
                 result = translate_texts([sample], source, target)
                 if not result or not result[0].strip():
@@ -187,7 +214,10 @@ def run(destination: Path) -> int:
         check("Structured data, schemas, sheets, encrypted archives, and delivery integrity", data_delivery)
         check("OCR text, searchable PDF, and staged OCR script sessions", ocr)
         check("Multilingual transcription, speaker labels, and speech isolation", speakers)
-        check("Installed offline translation pairs", translation)
+        if translation_pairs:
+            check("Installed offline translation pairs", translation)
+        else:
+            checks.append({"name": "Offline translation", "passed": True, "skipped": "Optional models are missing"})
         check("EPS import, print preflight, and ICC CMYK delivery", print_delivery)
         check("Project presets, naming, and delivery package", projects)
     if trace:

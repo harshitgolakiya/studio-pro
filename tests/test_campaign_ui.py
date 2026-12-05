@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import customtkinter as ctk
 from PIL import Image
-from studio_dialog import StudioToolsDialog
+from studio_dialog import StudioToolsPanel
 from ui_dispatch import cancel_widget_callbacks
 
 
@@ -14,7 +14,7 @@ class CampaignUiTests(unittest.TestCase):
     def test_preview_saved_set_and_real_export_route(self):
         with tempfile.TemporaryDirectory() as td,patch('agency_projects.get_app_data_dir',return_value=Path(td)):
             root=ctk.CTk();root.withdraw();root.output_directory=tk.StringVar(master=root,value=td)
-            dialog=StudioToolsDialog(root)
+            dialog=StudioToolsPanel(root)
             try:
                 source=Path(td)/'design.png';Image.new('RGB',(300,250),'navy').save(source)
                 panel=dialog.panels['Projects'];panel.variables['project'].set('Campaign');panel.variables['client'].set('Agency')

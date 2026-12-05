@@ -16,6 +16,8 @@ def main():
     args = parser.parse_args()
     reports = []
     for entry in catalog():
+        if entry.kind in {"image-ai", "office", "speech-ai"}:
+            continue
         if entry.kind == "whisper" and entry.key not in {"whisper-base.en", "whisper-base"} and not args.all_whisper:
             continue
         try:

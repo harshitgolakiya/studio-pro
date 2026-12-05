@@ -1,6 +1,6 @@
 """Offline text translation with local OPUS-MT models.
 
-Each language pair is a model installed from Studio Tools → Models. Pairs
+Each language pair is a model installed from Preferences → Extra features. Pairs
 without a direct model are translated through English when both halves are
 installed. Nothing is sent to a translation service.
 """
@@ -11,28 +11,26 @@ import re
 import threading
 from typing import Callable
 
-from studio_runtime import check_cancel, model_directory
+from studio_runtime import check_cancel, model_directories
 
 _lock = threading.Lock()  # one translation model in memory at a time
 _SENTENCE_END = re.compile(r"(?<=[.!?。！？…])\s+")
 _MAX_SENTENCE = 400
 
 
-def translation_directory() -> Path:
-    return model_directory() / "translation"
+def _installed_models() -> dict[tuple[str, str], Path]:
+    models = {}
+    for root in reversed(model_directories()):
+        for folder in (root / "translation").glob("*-*"):
+            if folder.name.count("-") == 1 and all((folder / file).is_file() for file in ("model.bin", "source.spm", "target.spm")):
+                source, target = folder.name.split("-")
+                models[source, target] = folder
+    return models
 
 
 def installed_pairs() -> list[tuple[str, str]]:
     """Language pairs with a direct model on disk."""
-    root = translation_directory()
-    if not root.is_dir():
-        return []
-    pairs = []
-    for folder in sorted(root.iterdir()):
-        if (folder / "model.bin").is_file() and (folder / "source.spm").is_file() and folder.name.count("-") == 1:
-            source, target = folder.name.split("-")
-            pairs.append((source, target))
-    return pairs
+    return sorted(_installed_models())
 
 
 def translation_route(source: str, target: str) -> list[tuple[str, str]]:
@@ -45,7 +43,7 @@ def translation_route(source: str, target: str) -> list[tuple[str, str]]:
     if (source, "en") in pairs and ("en", target) in pairs:
         return [(source, "en"), ("en", target)]
     raise RuntimeError(f"No translation model for {source} → {target} is installed. "
-                       "Add the language pair in Studio Tools → Models.")
+                       "Download the language pair in Preferences → Extra features.")
 
 
 def available_routes() -> list[tuple[str, str]]:
@@ -78,7 +76,9 @@ def _translate_with(pair: tuple[str, str], texts: list[str], cancel_check, progr
         import sentencepiece
     except ImportError as exc:
         raise RuntimeError("Translation engine is missing. Install requirements-studio.txt") from exc
-    folder = translation_directory() / f"{pair[0]}-{pair[1]}"
+    folder = _installed_models().get(pair)
+    if folder is None:
+        raise RuntimeError(f"Download {pair[0]} → {pair[1]} in Preferences → Extra features.")
     encoder = sentencepiece.SentencePieceProcessor(model_file=str(folder / "source.spm"))
     decoder = sentencepiece.SentencePieceProcessor(model_file=str(folder / "target.spm"))
     translator = ctranslate2.Translator(str(folder), device="cpu", compute_type="int8", intra_threads=4)

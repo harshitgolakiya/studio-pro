@@ -1,8 +1,7 @@
 """Catalog of optional local models and the explicit downloads that install them.
 
 Nothing here runs during a conversion. A model is fetched only when the user
-asks for it in Studio Tools → Models or runs ``setup_studio_models.py``; after
-that every engine works offline from ``vendor/models`` (or ``SHADOW_MODEL_DIR``).
+asks for it in Preferences → Extra features or runs a setup command.
 """
 from __future__ import annotations
 
@@ -16,13 +15,20 @@ import tempfile
 from typing import Callable
 import urllib.request
 
-from studio_runtime import check_cancel, model_directory
+from studio_runtime import check_cancel, model_directories, model_directory, model_file
 
 _HF = "https://huggingface.co"
 _USER_AGENT = "Shadow-Studio-Setup"
-KIND_LABELS = {"whisper": "Transcription", "voice": "Voices", "ocr": "OCR scripts",
-               "translation": "Translation", "diarization": "Speaker labels",
+KIND_LABELS = {"speech-ai": "AI Text to Speech", "office": "Documents & PDF", "translation": "Text & subtitle translation", "image-ai": "AI image tools", "whisper": "Transcription", "voice": "Voices", "ocr": "OCR scripts",
+               "diarization": "Speaker labels",
                "denoise": "Voice isolation", "color": "Print color"}
+IMAGE_MODELS = {"image-background": "u2netp.onnx", "image-background-quality": "birefnet-general-lite.onnx",
+                "image-restore": "realesr-general-x4v3.onnx",
+                "image-object": "lama_512_int8.onnx"}
+
+
+def image_model_path(key: str) -> Path:
+    return model_file(Path("image-ai") / IMAGE_MODELS[key])
 
 
 @dataclass(frozen=True)
@@ -106,7 +112,29 @@ def _ocr_entries() -> list[ModelEntry]:
 
 
 def catalog() -> list[ModelEntry]:
+    from office_pack import office_download
+    from ollama_speech import FEATURE_KEY, speech_model
+
     entries = [
+        ModelEntry("image-background", "image-ai", "Background removal — U²-Netp", "Transparent PNG cutouts", 5,
+                   "image-ai", IMAGE_MODELS["image-background"],
+                   files=(("https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx", IMAGE_MODELS["image-background"]),),
+                   sha256="309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"),
+        ModelEntry("image-background-quality", "image-ai", "High-detail background removal — BiRefNet", "Finer hair and subject edges", 224,
+                   "image-ai", IMAGE_MODELS["image-background-quality"],
+                   files=(("https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
+                           IMAGE_MODELS["image-background-quality"]),),
+                   sha256="5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333"),
+        ModelEntry("image-restore", "image-ai", "AI Restore — Real-ESRGAN", "Photo restoration and enlargement", 5,
+                   "image-ai", IMAGE_MODELS["image-restore"],
+                   files=((f"{_HF}/thisismert/real-esrgan-onnx/resolve/238b42ef61dcf2cd2c8b3632208ae29b847f194d/onnx/realesr-general-x4v3.onnx",
+                           IMAGE_MODELS["image-restore"]),),
+                   sha256="5518a106453e751655edc12f208973207ab8355d0cafc1816b8a9041b01810dd"),
+        ModelEntry("image-object", "image-ai", "Object removal — LaMa", "Fill a painted area in an image", 62,
+                   "image-ai", IMAGE_MODELS["image-object"],
+                   files=((f"{_HF}/g-ronimo/lama/resolve/386a67cedf9b8bb4fe76798c10c8d77abc0a5cc8/lama_512_int8.onnx",
+                           IMAGE_MODELS["image-object"]),),
+                   sha256="cab19978adc306622fe37ef60d4a52103b99c98141d499c2a2366a7ed1255dbe"),
         ModelEntry('voice-kokoro-v1', 'voice', 'Natural English voices — Kokoro', 'English (US / UK)',
                    350, 'kokoro-v1', 'model.onnx', bundle_archive=_SHERPA + 'tts-models/kokoro-multi-lang-v1_0.tar.bz2'),
         _whisper("base.en", "Systran/faster-whisper-base.en", "English only", 145),
@@ -116,6 +144,16 @@ def catalog() -> list[ModelEntry]:
         _whisper("large-v3-turbo", "deepdml/faster-whisper-large-v3-turbo-ct2", "99 languages, best accuracy", 1620),
         *_ocr_entries(),
     ]
+    speech = speech_model()
+    if speech:
+        entries.insert(0, ModelEntry(FEATURE_KEY, "speech-ai", f"{speech.name} · Ollama",
+                                     f"{speech.language} · Offline", speech.size_mb, "ollama-speech", ""))
+    office = office_download()
+    if office:
+        entries.insert(0, ModelEntry("office-libreoffice", "office", "Office conversion — LibreOffice",
+                                     "Layout previews and conversions for Word, Excel and PowerPoint",
+                                     office.size_mb, "libreoffice", office.filename,
+                                     files=((office.url, office.filename),), sha256=office.sha256))
     for code, repo in _TO_ENGLISH.items():
         entries.append(_translation(code, "en", repo, f"{LANGUAGE_NAMES[code]} → English", 150))
     for code, repo in _FROM_ENGLISH.items():
@@ -148,13 +186,41 @@ def find_entry(key: str) -> ModelEntry:
 
 
 def entry_path(entry: ModelEntry) -> Path:
-    return model_directory() / entry.folder
+    if entry.kind == "speech-ai":
+        from ollama_speech import models_folder
+        return models_folder()
+    if entry.kind == "office":
+        from studio_runtime import find_libreoffice, managed_office_root
+        return Path(find_libreoffice() or managed_office_root())
+    roots = model_directories(model_directory())
+    return next((root / entry.folder for root in roots if _ready(entry, root / entry.folder)), roots[0] / entry.folder)
 
 
 def is_installed(entry: ModelEntry) -> bool:
+    if entry.kind == "speech-ai":
+        from ollama_speech import speech_model
+        speech = speech_model()
+        return speech is not None and speech.manifest.is_file()
+    if entry.kind == "office":
+        return entry_path(entry).is_file()
+    return _ready(entry, entry_path(entry))
+
+
+def _ready(entry: ModelEntry, folder: Path) -> bool:
     if entry.bundle_archive:
-        return all((entry_path(entry) / name).exists() for name in ('model.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data', 'voices/af_heart.voice.json'))
-    return (entry_path(entry) / entry.marker).is_file()
+        return all((folder / name).exists() for name in ('model.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data', 'voices/af_heart.voice.json'))
+    required = (entry.marker, "source.spm", "target.spm") if entry.kind == "translation" else (entry.marker,)
+    return all((folder / name).is_file() for name in required)
+
+
+def is_bundled(entry: ModelEntry) -> bool:
+    if entry.kind == "speech-ai":
+        return False
+    if entry.kind == "office":
+        from studio_runtime import managed_office_root, office_executable
+        return entry_path(entry) != office_executable(managed_office_root()).resolve()
+    roots = model_directories(model_directory())
+    return len(roots) > 1 and entry_path(entry) == roots[-1] / entry.folder
 
 
 def _owned_files(entry: ModelEntry) -> list[Path]:
@@ -169,19 +235,45 @@ def _owned_files(entry: ModelEntry) -> list[Path]:
 def installed_bytes(entry: ModelEntry) -> int:
     if not is_installed(entry):
         return 0
-    if entry.repo or entry.bundle_archive:
-        return sum(p.stat().st_size for p in entry_path(entry).rglob("*") if p.is_file())
-    return sum(p.stat().st_size for p in _owned_files(entry) if p.is_file())
+    if entry.kind == "office":
+        from studio_runtime import managed_office_root
+
+        if is_bundled(entry):
+            return 0
+        files = managed_office_root().rglob("*")
+    elif entry.repo or entry.bundle_archive or entry.kind == "speech-ai":
+        files = entry_path(entry).rglob("*")
+    else:
+        files = _owned_files(entry)
+    total = 0
+    for path in files:
+        try:
+            if not path.is_symlink() and path.is_file():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
 
 
 def remove(entry: ModelEntry) -> None:
     """Delete an installed model. Only paths inside the model directory are touched."""
+    if entry.kind == "speech-ai":
+        from ollama_speech import remove_speech_model, speech_model
+        speech = speech_model()
+        if speech:
+            remove_speech_model(speech)
+        return
+    if entry.kind == "office":
+        from office_pack import remove_managed_office
+        remove_managed_office()
+        return
     folder = entry_path(entry).resolve()
-    root = model_directory().resolve()
+    root = model_directories(model_directory())[0].resolve()
     if root not in folder.parents:
-        raise ValueError("Refusing to remove a path outside the model directory")
+        raise ValueError("Only models in the writable model folder can be removed.")
     if entry.repo or entry.bundle_archive:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder.is_dir():
+            shutil.rmtree(folder)
     else:
         for path in _owned_files(entry):
             path.unlink(missing_ok=True)
@@ -192,7 +284,8 @@ def _download(url: str, destination: Path, sha256: str = "", label: str = "",
               cancel_check: Callable[[], bool] | None = None) -> None:
     """Stream to a ``.download`` sibling, verify, then move into place."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(destination.name + ".download")
+    with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".download", delete=False) as stream:
+        temporary = Path(stream.name)
     digest = hashlib.sha256()
     try:
         request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
@@ -227,8 +320,19 @@ def _repository_files(repo: str) -> list[str]:
 def install(entry: ModelEntry, progress: Callable[[str], None] | None = None,
             cancel_check: Callable[[], bool] | None = None) -> Path:
     """Download one model. A partial install never leaves the marker file behind."""
-    folder = entry_path(entry)
     check_cancel(cancel_check)
+    if entry.kind == "speech-ai":
+        from ollama_speech import install_speech_model, speech_model
+        speech = speech_model()
+        if not speech:
+            raise RuntimeError("This AI voice is unavailable on this device.")
+        return install_speech_model(speech, progress, cancel_check)
+    if entry.kind == "office":
+        from office_pack import install_office
+        return install_office(progress, cancel_check).parent
+    if is_installed(entry):
+        return entry_path(entry)
+    folder = model_directories(model_directory())[0] / entry.folder
     try:
         if entry.bundle_archive:
             with tempfile.TemporaryDirectory(prefix='shadow-voice-pack-') as td:

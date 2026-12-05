@@ -64,11 +64,12 @@ def tool_catalog() -> list[Tool]:
         tool('transcribe', 'Audio to text', 'Speech', 'Turn a recording or video into text or subtitles.', 'audio video'),
         tool('speak', 'Text to audio', 'Speech', 'Write a script or load document text and create a voiceover.', 'text document', False, True),
         tool('audio', 'Clean & convert audio', 'Audio', 'Normalize loudness, reduce noise, trim, and export audio.', 'audio video'),
+        tool('local-ai', 'Local AI', 'Workspace', 'Ask questions, draft text, and work with files using a model on this computer.', 'text subtitle', no_input=True),
         *[tool(key, title, 'PDF', description, 'pdf', key == 'pdf-merge') for key, title, description in (
             ('pdf-merge', 'Merge PDFs', 'Combine selected PDFs in queue order.'),
             ('pdf-extract', 'Extract PDF pages', 'Keep a page range or selected pages.'),
             ('pdf-rotate', 'Rotate PDF pages', 'Correct page orientation.'),
-            ('pdf-compress', 'Compress PDF', 'Reduce PDF size without resampling images.'),
+            ('pdf-compress', 'Compress PDF', 'Shrink large scans and other PDFs locally with Balanced, Strong, or Lossless compression.'),
             ('pdf-images', 'PDF pages to images', 'Export page images in a ZIP.'))],
     ]
     base = {
@@ -83,7 +84,7 @@ def tool_catalog() -> list[Tool]:
     }
     for key, (group, description, tags, multiple) in base.items():
         tools.append(tool(key, ACTION_LABELS[key], group, description, tags, multiple))
-    tags_by_group = {'PDF': 'pdf', 'Office': 'office', 'Data': 'data', 'Subtitles': 'subtitle',
+    tags_by_group = {'Images': 'image', 'PDF': 'pdf', 'Office': 'office', 'Data': 'data', 'Subtitles': 'subtitle', 'Local AI': 'text subtitle',
                      'Speech': 'audio video', 'Delivery': 'archive', 'Print': 'pdf',
                      'Projects': 'file folder', 'Integrations': 'file'}
     overrides = {'text-translate': 'text', 'folder-manifest': 'folder', 'folder-verify': 'folder',
@@ -91,12 +92,12 @@ def tool_catalog() -> list[Tool]:
                  'plugin-codec': 'image', 'plugin-process': 'image'}
     for key, (group, label, _) in WORKFLOWS.items():
         tools.append(tool(key, label, group, f'{label} with local processing and saved output.',
-                          overrides.get(key, tags_by_group[group]), key in {'speech-batch', 'project-delivery'}, key == 'pdf-identity'))
+                          overrides.get(key, tags_by_group[group]), key in {'image-upscale', 'image-responsive', 'image-background', 'image-restore', 'speech-batch', 'project-delivery'}, key == 'pdf-identity'))
     for key, title, group, description in (
         ('projects', 'Projects & campaigns', 'Projects', 'Plan campaign export sets, save client presets, and prepare delivery packages.'),
         ('reviews', 'Campaign reviews & approvals', 'Projects', 'Comment on file versions, track changes, and package approved deliverables locally.'),
         ('integrations', 'Publishing & automation', 'Integrations', 'Manage publishing adapters, plugins, hooks, and the local API.'),
-        ('models', 'Voices & language models', 'Setup', 'Install or manage local speech, OCR, and translation models.'),
+        ('models', 'Extra features', 'Setup', 'Download individual models for translation, speech, and OCR.'),
         ('engines', 'Engine readiness', 'Setup', 'Check the local engines and models.'),
         ('history', 'History', 'Workspace', 'Review earlier conversions.'),
         ('recipes', 'Saved recipes', 'Workspace', 'Save or reuse conversion settings.'),

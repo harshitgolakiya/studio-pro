@@ -23,9 +23,21 @@ PAGES = F("pages", "Pages (all or 1,3-5)", "all")
 MAP = F("values", "Field values (JSON object)", "{}", "json")
 REPLACE = F("replacements", "Find / replace pairs (JSON object)", "{}", "json")
 LANGS = (F("source_language", "Source language code", "en"), F("target_language", "Target language code", "es"))
+LOCAL_MODEL = F("model", "Local model", "", "ollama_model")
 
 # action: (group, label, fields). Shared by forms and CLI help.
 WORKFLOWS = {
+    "image-upscale": ("Images", "Upscale images", [F("scale", "Scale", "2×", choices=("2×", "3×", "4×", "Custom")), F("width", "Custom width (0 = auto)", 0, "int"), F("height", "Custom height (0 = auto)", 0, "int"), F("lock_ratio", "Lock aspect ratio", True, "bool"), F("algorithm", "Resampling", "Lanczos", choices=("Lanczos", "Nearest")), F("backend", "Processing", "Auto", choices=("Auto", "CPU")), F("format", "Output format", "PNG", choices=("PNG", "WEBP", "JPEG")), F("plan_only", "Preflight only", False, "bool")]),
+    "image-responsive": ("Images", "Export responsive web images", [F("widths", "Widths in pixels (comma separated)", "320, 640, 1024, 1600"), F("format", "Output format", "WEBP", choices=("WEBP", "AVIF", "JPEG")), F("target_kib", "Target size per image (KiB, 0 = no limit)", 0, "int"), F("plan_only", "Preflight only", False, "bool")]),
+    "image-background": ("Images", "Remove background", [
+        F("quality", "Cutout quality", "Auto", choices=("Auto", "High detail", "Fast")),
+        F("clean_edges", "Clean edge colors", True, "bool"),
+    ]),
+    "image-object": ("Images", "Remove objects", [F("mask", "Mask image (white = remove)", "", "file")]),
+    "image-restore": ("Images", "AI Restore", [
+        F("scale", "Output scale", "2×", choices=("1×", "2×", "3×", "4×")),
+        F("backend", "Processing", "Auto", choices=("Auto", "CPU")),
+    ]),
     "pdf-protect": ("PDF", "Protect PDF", [F("open_password", "Open password", "", "password"), F("owner_password", "Owner password", "", "password"), PASSWORD, F("allow_printing", "Allow printing", True, "bool"), F("allow_copying", "Allow copying", False, "bool"), F("allow_editing", "Allow editing", False, "bool")]),
     "pdf-unlock": ("PDF", "Unlock PDF", [PASSWORD]),
     "pdf-redact": ("PDF", "Redact text / regions", [F("terms", "Text or patterns to remove (one per line)", "", "lines"), F("regions", "Regions [page,left,top,right,bottom] (JSON array)", "[]", "json"), PAGES, PASSWORD, F("regex", "Use regular expressions", False, "bool"), F("match_case", "Match case", False, "bool")]),
@@ -45,7 +57,17 @@ WORKFLOWS = {
     "subtitle-edit": ("Subtitles", "Edit subtitle timing and text", [F("format", "Output format", "SRT", choices=("SRT", "VTT", "TXT", "JSON")), F("shift", "Time offset (seconds)", 0.0, "float"), F("scale", "Timing scale", 1.0, "float"), F("max_chars", "Characters per line", 42, "int"), F("max_lines", "Lines per cue", 2, "int"), F("merge_short", "Merge short cues", False, "bool"), REPLACE, F("speaker_names", "Speaker names (JSON object)", "{}", "json")]),
     "subtitle-translate": ("Subtitles", "Translate subtitles", [F("format", "Output format", "SRT", choices=("SRT", "VTT")), *LANGS]),
     "text-translate": ("Subtitles", "Translate text / Markdown", list(LANGS)),
-    "speech-batch": ("Speech", "Batch transcription / speaker labels", [F("format", "Output format", "SRT", choices=("TXT", "SRT", "VTT", "JSON")), F("model_path", "Whisper model folder (optional)", "", "folder"), F("language", "Language code (empty = detect)", ""), F("translate", "Translate speech to English", False, "bool"), F("speakers", "Label speakers", False, "bool"), F("speaker_count", "Speaker count (0 = detect)", 0, "int")]),
+    "ai-clean-text": ("Local AI", "Clean up transcript", [LOCAL_MODEL]),
+    "ai-summarize-text": ("Local AI", "Summarize text", [LOCAL_MODEL]),
+    "speech-batch": ("Speech", "Batch transcription / speaker labels", [
+        F("format", "Output format", "SRT", choices=("TXT", "SRT", "VTT", "JSON")),
+        F("model_path", "Whisper model folder (optional)", "", "folder"),
+        F("language", "Language code (empty = detect)"),
+        F("terms", "Names and terms (comma separated)"),
+        F("translate", "Translate speech to English", False, "bool"),
+        F("speakers", "Label speakers", False, "bool"),
+        F("speaker_count", "Speaker count (0 = detect)", 0, "int"),
+    ]),
     "audio-isolate": ("Speech", "Isolate speech", [F("format", "Output format", "WAV", choices=("WAV", "MP3", "FLAC", "AAC", "OPUS")), F("normalize", "Normalize loudness", True, "bool")]),
     "archive-inspect": ("Delivery", "Inspect archive", [PASSWORD]),
     "folder-manifest": ("Delivery", "Write folder manifest / checksums", []),
@@ -97,10 +119,32 @@ def run_workflow(action, sources, output_dir, options=None, cancel_check=None, p
     check_cancel(cancel_check)
     if action != "pdf-identity" and (not sources or any(not p.exists() for p in sources)):
         raise ValueError("Choose existing inputs")
+    if action in {"image-upscale", "image-responsive"}:
+        from image_exports import run_image_exports
+        return run_image_exports(sources, Path(output_dir), opts, responsive=action == "image-responsive",
+                                 cancel_check=cancel_check, progress=progress)
+    if action == "image-background":
+        from image_exports import run_background_removal
+        return run_background_removal(sources, Path(output_dir), quality=opts["quality"], clean_edges=opts["clean_edges"],
+                                      cancel_check=cancel_check, progress=progress)
+    if action == "image-restore":
+        from image_exports import run_image_restoration
+        return run_image_restoration(sources, Path(output_dir), opts, cancel_check=cancel_check, progress=progress)
     if action not in {"pdf-identity", "speech-batch", "project-delivery"} and len(sources) != 1:
         raise ValueError("Choose one input for this action")
     source = sources[0] if sources else Path("signer")
     output_dir = Path(output_dir)
+    if action in {"ai-clean-text", "ai-summarize-text"}:
+        from local_ai_text import run_text_tool
+        path, model = run_text_tool(source, output_dir, summarize=action == "ai-summarize-text", model=opts["model"],
+                                    cancel_check=cancel_check, progress=progress)
+        return StudioResult([path], {"model": model})
+    if action == "image-object":
+        if not opts["mask"]:
+            raise ValueError("Choose a mask image. White pixels mark the area to remove.")
+        from image_inpaint import remove_objects
+        return StudioResult([remove_objects(source, output_dir, mask_path=Path(opts["mask"]),
+                                            cancel_check=cancel_check, progress=progress)])
     def dest(extension, suffix=None):
         return output_dir / f"{source.stem}-{suffix or action}{extension}"
     def report(details, ok=True):

@@ -78,6 +78,11 @@ A commercial-grade, native CustomTkinter desktop media conversion and compressio
 - Delivers up to 80-90% file size reductions.
 
 ### 9. Resolution & Scale Controls
+- **Upscale images** in Images adds 2×, 3×, 4×, and custom sizes for still RGB/RGBA images. Auto uses CUDA Lanczos when available and falls back to CPU. Choose Nearest for pixel art. Check batch lists planned outputs and memory estimates before export.
+- **Export responsive web images** produces WebP, AVIF, or JPEG at multiple widths and writes an HTML `srcset` snippet. An optional target in KiB applies to each image; the export report flags missed targets.
+- **Remove background** works offline once the optional model is downloaded in **Preferences → Extra features → AI image tools**.
+- **AI Restore** is a separate optional download in the same menu. It uses Real-ESRGAN to restore photos at their original size or enlarge them up to 4×. Review the new PNG beside the original because the model can generate textures that differ from the source.
+- **Remove objects** lets you brush over an object, undo or clear strokes, and fill the area offline with the optional LaMa model from **Preferences → Extra features → AI image tools**. Shadow saves a separate PNG at the original dimensions.
 - **Max Dimension Resizing**: Constrain images to maximum bounding dimensions (e.g. `1920px`, `1200px`) while strictly preserving aspect ratio.
 - **Scale Percentage**: Scale entire image batches by relative percentages (e.g. `50%`, `75%`).
 - By default, original resolution is always maintained (1:1).
@@ -109,19 +114,29 @@ A commercial-grade, native CustomTkinter desktop media conversion and compressio
 
 ### 14. Agency Document Studio
 - Convert **DOC/DOCX, PPT/PPTX, XLS/XLSX, OpenDocument, and RTF** files to PDF through LibreOffice's native layout exporters. Convert legacy and modern Office files within their document family.
+- Shadow uses an existing LibreOffice installation or downloads its own copy from **Preferences → Extra features → Office conversion**. Office conversion runs offline after setup.
 - Extract supported document text as **Markdown, TXT, or HTML**, and render text documents as DOCX or PDF. Text extraction/reflow does not retain the original page layout or all embedded media.
 - Preview Office/PDF pages inside the app; merge, extract, rotate, compress, and export PDF pages through **Studio Tools**.
+- To shrink a large PDF, open **Documents & PDF → Compress PDF** in the workspace. Choose **Balanced** for scans, **Strong** for smaller files, or **Lossless** to keep full image quality, forms, and links. Balanced and Strong use Shadow's local Ghostscript engine. Set the output folder and filename on the tool page. Shadow saves a separate PDF and shows the original and output sizes.
 - PDF text extraction uses the existing text layer and falls back to local OCR for scanned pages. **Studio Tools > More Tools > OCR** also exports searchable PDFs.
 - Runs through the same batch queue, destination folder, renaming, and overwrite-protection rules as image/video conversions.
 
 ### 15. Persistent Preferences
 - Automatically remembers your selected output directory, theme, quality preset, resize settings, watermark text, and audio/video preferences across app restarts in `%APPDATA%\Shadow\settings.json`.
+- **Preferences & recipe backup** exports portable conversion preferences and saved recipes. A restore keeps recipes already on the machine. Restart Shadow to apply restored preferences.
 
 ### 16. Offline Speech & Audio Tools
 - Transcribe English audio/video as **TXT, SRT, VTT, or timestamped JSON** using a local faster-whisper model.
 - Generate neural English voiceovers from typed text or extracted documents using a local Piper voice; export WAV with adjustable speaking speed.
 - Trim audio, reduce steady background noise, normalize loudness, and export **WAV, MP3, FLAC, AAC/M4A, or Opus**.
-- Setup and models are documented in [AGENCY_STUDIO.md](AGENCY_STUDIO.md). Speech generation and recognition run locally after setup.
+- Setup and models are documented in [AGENCY_STUDIO.md](AGENCY_STUDIO.md). Local speech generation and recognition work offline after setup.
+
+### 17. Local AI
+
+- Open **Local AI** in the sidebar for drafting, rewriting, questions, and work with text files or transcripts.
+- **Enable Local AI** reuses compatible Ollama installations and local models or downloads the optional runtime and starter model. Shadow’s own runtime uses a local-only connection and starts when needed.
+- In **Text to Audio**, choose **Enable AI Text to Speech** to download an offline voice. The same download appears in **Preferences → Extra features**. Shadow uses LFM3 Audio on 64-bit Intel/AMD Windows and Phonon on Apple silicon with macOS 14 or later. The existing Kokoro pack is available on other supported devices.
+- Voice setup can reuse the Ollama runtime or download it when needed. It downloads only the speech model, and preserves models in the user's regular Ollama library when the Shadow voice pack is removed.
 
 ---
 

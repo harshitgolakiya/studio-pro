@@ -6,6 +6,11 @@ import unicodedata
 
 ALIASES = {
     'convert-image': 'compress image|make image smaller|shrink photo|resize picture|change image format|watermark photo|jpeg png webp',
+    'image-upscale': 'enlarge image|increase resolution|gpu upscale|pixel art resize|image preflight',
+    'image-responsive': 'web images|responsive image|srcset|batch widths|image preflight',
+    'image-background': 'remove background|transparent background|cutout|image segmentation',
+    'image-restore': 'restore photo|ai upscale|super resolution|real esrgan|enhance image|restore jpeg',
+    'image-object': 'remove object|erase object|paint mask|inpainting|fill selection',
     'convert-video': 'make video smaller|shrink video|compress mp4|reduce video size|change video format',
     'convert-audio': 'convert mp3|wav to mp3|change audio format|export mp3',
     'convert-document': 'word to pdf|docx to pdf|export document|document conversion',
@@ -24,6 +29,9 @@ ALIASES = {
     'subtitle-edit': 'edit captions|fix subtitle timing|srt vtt|subtitle editor',
     'subtitle-translate': 'translate captions|subtitle translation|translate srt',
     'text-translate': 'translate text|document translation|change text language',
+    'ai-clean-text': 'clean transcript|proofread transcript|fix captions|punctuation|ollama',
+    'ai-summarize-text': 'summary|summarize transcript|meeting notes|key points|ollama',
+    'local-ai': 'ask ai|ai assistant|write email|rewrite|draft|brainstorm|open ollama',
     'pdf-protect': 'password pdf|encrypt pdf|lock pdf',
     'pdf-unlock': 'remove pdf password|unlock document|decrypt pdf',
     'pdf-redact': 'hide sensitive text|redact document|remove private information',
@@ -34,7 +42,7 @@ ALIASES = {
     'archive-extract': 'unzip|unpack|extract zip|extract 7z',
     'watch': 'watch folder|automatic conversion|folder automation',
     'download': 'download video|download audio|import url|save online media',
-    'models': 'voice models|install voices|language models|manage voices',
+    'models': 'voice models|install voices|language models|manage voices|download translation|install subtitle translation|optional features',
     'recipes': 'save preset|saved presets|reuse settings',
     'history': 'recent conversions|previous jobs|past results',
 }

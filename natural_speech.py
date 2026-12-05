@@ -9,6 +9,8 @@ VOICES = {
     'af_heart': (3, 'Heart · US female'), 'am_michael': (16, 'Michael · US male'),
     'bf_emma': (21, 'Emma · UK female'), 'bm_daniel': (24, 'Daniel · UK male'),
 }
+_PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?。！？])\s+")
 
 
 def install_voice_descriptors(folder):
@@ -38,20 +40,59 @@ def voice_label(path):
     return None
 
 
-def speech_chunks(text):
+def speech_chunks(text, *, limit=800):
     # Keep paragraph breaks and sentence punctuation; split only oversized paragraphs.
     chunks = []
-    for paragraph in re.split(r'\n\s*\n', text.strip()):
-        if len(paragraph) <= 800:chunks.append(paragraph)
+    for paragraph in _PARAGRAPH_BREAK.split(text.strip()):
+        if len(paragraph) <= limit:
+            if paragraph.strip():
+                chunks.append(paragraph)
         else:
             current = ''
-            for sentence in re.split(r'(?<=[.!?])\s+', paragraph):
-                for piece in textwrap.wrap(sentence, width=800, replace_whitespace=False):
-                    if current and len(current) + len(piece) + 1 > 800:
+            for sentence in _SENTENCE_BREAK.split(paragraph):
+                for piece in textwrap.wrap(sentence, width=limit, replace_whitespace=False):
+                    if current and len(current) + len(piece) + 1 > limit:
                         chunks.append(current);current = ''
                     current = (current + ' ' + piece).strip()
             if current:chunks.append(current)
     return chunks
+
+
+def speech_plan(text, *, limit=800):
+    """Pair each chunk with a pause before it, based on the source boundary."""
+    plan = []
+    for paragraph in _PARAGRAPH_BREAK.split(text.strip()):
+        for index, chunk in enumerate(speech_chunks(paragraph, limit=limit)):
+            if not plan:
+                pause = 0.0
+            elif index == 0:
+                pause = 0.26
+            else:
+                pause = 0.09 if plan[-1][0].rstrip("\"'”’)]").endswith((".", "!", "?", "。", "！", "？")) else 0.03
+            plan.append((chunk, pause))
+    return plan
+
+
+def write_speech_pause(wav, seconds, speed):
+    if seconds and wav.getnframes():
+        frames = round(wav.getframerate() * seconds / speed)
+        frame_width = wav.getsampwidth() * wav.getnchannels()
+        silent_byte = b"\x80" if wav.getsampwidth() == 1 else b"\x00"
+        wav.writeframes(silent_byte * (frames * frame_width))
+
+
+def preview_script(text, limit=400):
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    sample = text[:limit]
+    sentence_end = max((match.start() for match in _SENTENCE_BREAK.finditer(sample)), default=0)
+    if sentence_end >= min(40, limit):
+        return sample[:sentence_end].rstrip()
+    if text[limit].isspace() or sample[-1].isspace():
+        return sample.rstrip()
+    words = sample.rsplit(maxsplit=1)
+    return words[0].rstrip() if len(words) == 2 else sample.rstrip()
 
 
 def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress):
@@ -65,13 +106,13 @@ def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress
         kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(model=str(root/'model.onnx'), voices=str(root/'voices.bin'),
                                                   tokens=str(root/'tokens.txt'), data_dir=str(root/'espeak-ng-data'),
                                                   lexicon=str(lexicon), lang='en'), num_threads=2), max_num_sentences=1)
-    if not config.validate():raise RuntimeError('Natural voice pack is incomplete. Reinstall it in Voices / models.')
+    if not config.validate():raise RuntimeError('Natural voice pack is incomplete. Reinstall it in Preferences → Extra features.')
     if progress:progress('Loading natural voice…')
     engine = sherpa_onnx.OfflineTts(config)
-    chunks = speech_chunks(text)
+    chunks = speech_plan(text, limit=480)
     with wave.open(str(temporary), 'wb') as wav:
         wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(engine.sample_rate)
-        for index, chunk in enumerate(chunks):
+        for index, (chunk, pause) in enumerate(chunks):
             check_cancel(cancel_check)
             if progress:progress(f'Generating natural speech {index+1}/{len(chunks)}…')
             audio = engine.generate(chunk, sid=int(metadata['speaker_id']), speed=speed,
@@ -79,5 +120,5 @@ def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress
             check_cancel(cancel_check)
             samples = np.asarray(audio.samples, dtype=np.float32)
             if not samples.size or not np.isfinite(samples).all():raise RuntimeError('The voice produced invalid audio.')
+            write_speech_pause(wav, pause, speed)
             wav.writeframes((np.clip(samples,-1,1)*32767).astype('<i2').tobytes())
-            if index < len(chunks)-1:wav.writeframes(bytes(int(engine.sample_rate*.18)*2))

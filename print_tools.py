@@ -7,7 +7,7 @@ import shutil
 import sys
 import tempfile
 
-from studio_runtime import StagedOutput, model_directory, resource_root, run_engine, check_cancel
+from studio_runtime import StagedOutput, model_file, resource_root, run_engine, check_cancel
 
 
 def ghostscript_path():
@@ -34,6 +34,16 @@ def _gs(source, destination, extra=None, cancel_check=None):
     run_engine([engine, "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",
                 *resource_args, *(extra or []), f"-sOutputFile={destination}", "-f", str(source.resolve())],
                timeout=600, cancel_check=cancel_check)
+
+
+def downsample_pdf(source: Path, destination: Path, image_dpi: int, mono_dpi: int, cancel_check=None):
+    options = ["-dPDFSTOPONERROR", "-dAutoRotatePages=/None", "-dPassThroughJPEGImages=false",
+               "-dPassThroughJPXImages=false"]
+    for kind, dpi in (("Color", image_dpi), ("Gray", image_dpi), ("Mono", mono_dpi)):
+        method = "Subsample" if kind == "Mono" else "Bicubic"
+        options.extend([f"-dDownsample{kind}Images=true", f"-d{kind}ImageResolution={dpi}",
+                        f"-d{kind}ImageDownsampleType=/{method}"])
+    _gs(source, destination, options, cancel_check)
 
 
 def import_design(source: Path, destination: Path, dpi=300, cancel_check=None):
@@ -145,7 +155,7 @@ def pdf_preflight(source: Path, minimum_dpi=150):
 
 def cmyk_delivery(source: Path, destination: Path, profile: Path | None = None, dpi=300, cancel_check=None):
     from PIL import Image, ImageCms
-    profile = profile or model_directory() / "color" / "default_cmyk.icc"
+    profile = profile or model_file("color/default_cmyk.icc")
     if not profile.is_file():
         raise RuntimeError("Install the CMYK press profile in Models, or choose an ICC profile")
     if not 72 <= dpi <= 1200:

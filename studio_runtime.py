@@ -23,9 +23,34 @@ def model_directory() -> Path:
     return Path(os.environ.get("SHADOW_MODEL_DIR") or resource_root() / "vendor" / "models")
 
 
+def model_directories(bundled: Path | None = None) -> tuple[Path, ...]:
+    bundled = bundled if bundled is not None else model_directory()
+    if not getattr(sys, "frozen", False) or os.environ.get("SHADOW_MODEL_DIR"):
+        return (bundled,)
+    from settings import get_app_data_dir
+    return (get_app_data_dir() / "models", bundled)
+
+
+def model_file(relative: str | Path) -> Path:
+    roots = model_directories()
+    return next((root / relative for root in roots if (root / relative).is_file()), roots[0] / relative)
+
+
+def managed_office_root() -> Path:
+    from settings import get_app_data_dir
+    return get_app_data_dir() / "engines" / "libreoffice"
+
+
+def office_executable(root: Path) -> Path:
+    if sys.platform == "darwin":
+        return root / "LibreOffice.app" / "Contents" / "MacOS" / "soffice"
+    return root / "program" / ("soffice.com" if sys.platform == "win32" else "soffice")
+
+
 def find_libreoffice() -> str | None:
     override = os.environ.get("SHADOW_LIBREOFFICE")
     candidates = [Path(override)] if override else []
+    candidates.append(office_executable(managed_office_root()))
     for base in (resource_root(), Path(__file__).resolve().parent):
         candidates.extend(base / "vendor" / "libreoffice" / "program" / name
                           for name in ("soffice.com", "soffice.exe", "soffice"))
@@ -35,6 +60,7 @@ def find_libreoffice() -> str | None:
             candidates.extend(Path(os.environ[env]) / "LibreOffice" / "program" / name
                               for name in ("soffice.com", "soffice.exe"))
     candidates.append(Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"))
+    candidates.append(Path.home() / "Applications" / "LibreOffice.app" / "Contents" / "MacOS" / "soffice")
     for candidate in candidates:
         if candidate.is_file():
             return str(candidate.resolve())

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from contextlib import contextmanager
+from functools import lru_cache
 import json
 from pathlib import Path
 import tempfile
@@ -15,7 +16,7 @@ from typing import Callable
 import wave
 
 from converter import ConversionResult
-from studio_runtime import StudioCancelled, check_cancel, model_directory
+from studio_runtime import StudioCancelled, check_cancel, model_directories, model_directory, model_file
 from utils import format_saved_percentage, publish_output_file, reserve_output_path, release_output_path
 
 _speech_lock = threading.Lock()  # bounded CPU/memory use for local neural models
@@ -86,33 +87,37 @@ def format_transcript(segments: list[TranscriptSegment], fmt: str) -> str:
 
 def available_whisper_models() -> dict[str, Path]:
     """Installed transcription models by name, e.g. ``{"base.en": ..., "small": ...}``."""
-    root = model_directory()
-    if not root.is_dir():
-        return {}
-    return {path.name.removeprefix("whisper-"): path for path in sorted(root.glob("whisper-*"))
+    return {path.name.removeprefix("whisper-"): path for root in reversed(model_directories()) for path in sorted(root.glob("whisper-*"))
             if (path / "model.bin").is_file()}
 
 
-def default_whisper_model() -> Path:
-    """The user's preferred installed model, else English base, else any installed model."""
+def default_whisper_model(*, multilingual: bool = False) -> Path:
+    """Prefer the user's installed model, then the base model for the requested language mode."""
     models = available_whisper_models()
+    if multilingual:
+        models = {name: path for name, path in models.items() if not name.endswith(".en")}
     try:
         from settings import load_settings
         preferred = str(load_settings().get("studio_whisper_model", ""))
     except Exception:
         preferred = ""
-    for name in (preferred, "base.en"):
+    for name in (preferred, "base" if multilingual else "base.en"):
         if name in models:
             return models[name]
-    return next(iter(models.values()), model_directory() / "whisper-base.en")
+    return next(iter(models.values()), model_directory() / ("whisper-base" if multilingual else "whisper-base.en"))
 
 
 def available_voices() -> list[Path]:
     from natural_speech import voice_ready, VOICES
-    root = model_directory()
-    natural = [root / 'kokoro-v1' / 'voices' / f'{name}.voice.json' for name in VOICES]
-    natural = [path for path in natural if voice_ready(path)]
-    return natural or sorted((root / 'voices').glob('en_*.onnx'))
+    natural = {}
+    piper = {}
+    for root in reversed(model_directories()):
+        for name in VOICES:
+            path = root / 'kokoro-v1' / 'voices' / f'{name}.voice.json'
+            if voice_ready(path):
+                natural[name] = path
+        piper.update({path.name: path for path in sorted((root / 'voices').glob('en_*.onnx'))})
+    return list(natural.values()) + list(piper.values())
 
 
 def default_voice() -> Path | None:
@@ -130,8 +135,7 @@ def default_voice() -> Path | None:
 
 
 def diarization_models() -> tuple[Path, Path]:
-    folder = model_directory() / "diarization"
-    return folder / "segmentation.onnx", folder / "embedding.onnx"
+    return model_file("diarization/segmentation.onnx"), model_file("diarization/embedding.onnx")
 
 
 def _decode_mono_16k(source: Path, cancel_check) -> "object":
@@ -156,7 +160,7 @@ def detect_speakers(source: Path, speaker_count: int | None = None,
     """Speaker turns as ``(start, end, speaker_index)``, ordered by start time."""
     segmentation, embedding = diarization_models()
     if not segmentation.is_file() or not embedding.is_file():
-        raise RuntimeError("Speaker label models are not installed. Add them in Studio Tools → Models, "
+        raise RuntimeError("Speaker label models are not installed. Add them in Preferences → Extra features, "
                            "or run setup_studio.ps1.")
     if speaker_count is not None and not 1 <= speaker_count <= 20:
         raise ValueError("Speaker count must be between 1 and 20")
@@ -174,7 +178,7 @@ def detect_speakers(source: Path, speaker_count: int | None = None,
         clustering=sherpa_onnx.FastClusteringConfig(num_clusters=speaker_count or -1, threshold=0.5),
         min_duration_on=0.3, min_duration_off=0.5)
     if not config.validate():
-        raise RuntimeError("Speaker label models could not be loaded. Reinstall them in Studio Tools → Models.")
+        raise RuntimeError("Speaker label models could not be loaded. Reinstall them in Preferences → Extra features.")
     turns = sherpa_onnx.OfflineSpeakerDiarization(config).process(samples).sort_by_start_time()
     return [(float(turn.start), float(turn.end), int(turn.speaker)) for turn in turns]
 
@@ -199,11 +203,18 @@ def label_speakers(segments: list[TranscriptSegment],
     return labelled
 
 
+def _load_whisper_model(model_path: Path):
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(str(model_path), device="cpu", compute_type="int8", local_files_only=True,
+                        cpu_threads=4, num_workers=1)
+
+
 def transcribe_media(source: Path, output_dir: Path, fmt: str = "TXT",
                      model_path: Path | None = None, language: str | None = "en",
                      overwrite: bool = False, cancel_check: Callable[[], bool] | None = None,
                      progress: Callable[[str], None] | None = None, translate: bool = False,
-                     speakers: bool = False, speaker_count: int | None = None) -> ConversionResult:
+                     speakers: bool = False, speaker_count: int | None = None, *, terms: str = "", _model_loader=None) -> ConversionResult:
     """Transcribe speech. ``translate`` writes English from any spoken language;
     ``speakers`` labels who is talking."""
     output = None
@@ -216,27 +227,32 @@ def transcribe_media(source: Path, output_dir: Path, fmt: str = "TXT",
         fmt = fmt.upper()
         if fmt not in {"TXT", "SRT", "VTT", "JSON"}:
             raise ValueError("Choose TXT, SRT, VTT, or JSON")
-        model_path = Path(model_path or default_whisper_model())
+        hints = ", ".join(dict.fromkeys(term.strip() for term in terms.replace("\n", ",").split(",") if term.strip()))
+        if len(hints.encode("utf-8")) > 240:
+            raise ValueError("Use a short list of names and terms (up to 240 UTF-8 bytes).")
+        needs_multilingual = translate or language != "en"
+        model_path = Path(model_path or default_whisper_model(multilingual=needs_multilingual))
         if not (model_path / "model.bin").is_file():
-            raise RuntimeError("Transcription model missing. Run setup_studio.ps1, or choose a local faster-whisper model directory.")
+            pack = "a multilingual transcription model" if needs_multilingual else "a transcription model"
+            raise RuntimeError(f"Transcription model missing. Install {pack} under Preferences → Extra features, or choose a local model folder.")
         if speakers and not all(path.is_file() for path in diarization_models()):
-            raise RuntimeError("Speaker label models are not installed. Add them in Studio Tools → Models, "
+            raise RuntimeError("Speaker label models are not installed. Add them in Preferences → Extra features, "
                                "or run setup_studio.ps1.")
-        from faster_whisper import WhisperModel
         output_dir.mkdir(parents=True, exist_ok=True)
         suffix = "-english" if translate else "-transcript"
         output = reserve_output_path(output_dir / f"{source.stem}{suffix}.{fmt.lower()}", overwrite, reservations)
         with speech_slot(cancel_check):
             check_cancel(cancel_check)
             if progress:
-                progress("Loading local speech recognition model…")
-            model = WhisperModel(str(model_path), device="cpu", compute_type="int8", local_files_only=True,
-                                 cpu_threads=4, num_workers=1)
+                progress("Preparing local speech recognition…")
+            load_model = _model_loader or _load_whisper_model
+            model = load_model(model_path)
             if not model.model.is_multilingual and (translate or language not in (None, "en")):
                 raise ValueError("The selected transcription model is English-only. Install a multilingual "
-                                 "model in Studio Tools → Models and select it.")
+                                 "model in Preferences → Extra features and select it.")
+            options = {"hotwords": hints} if hints else {}
             iterator, _info = model.transcribe(str(source), language=language, vad_filter=True, beam_size=5,
-                                               task="translate" if translate else "transcribe")
+                                               task="translate" if translate else "transcribe", **options)
             segments = []
             for segment in iterator:
                 check_cancel(cancel_check)
@@ -272,6 +288,7 @@ def transcribe_batch(sources: list[Path], output_dir: Path,
                      cancel_check: Callable[[], bool] | None = None,
                      progress: Callable[[str], None] | None = None, **options) -> list[ConversionResult]:
     """Transcribe a queue of recordings one after another. A failed file does not stop the rest."""
+    load_model = lru_cache(maxsize=1)(_load_whisper_model)
     results = []
     for number, source in enumerate(sources, 1):
         if cancel_check and cancel_check():
@@ -280,7 +297,8 @@ def transcribe_batch(sources: list[Path], output_dir: Path,
             def report(message: str, number=number, source=source) -> None:
                 if progress:
                     progress(f"[{number}/{len(sources)}] {source.name}: {message}")
-            result = transcribe_media(source, output_dir, cancel_check=cancel_check, progress=report, **options)
+            result = transcribe_media(source, output_dir, cancel_check=cancel_check, progress=report,
+                                      _model_loader=load_model, **options)
         results.append(result)
         if on_result:
             on_result(result)
@@ -299,7 +317,7 @@ def synthesize_speech(text: str, destination: Path, voice_path: Path | None = No
     if destination.suffix.lower() != ".wav":
         raise ValueError("Speech synthesis exports WAV; use the audio converter for MP3/AAC/Opus")
     voice_path = Path(voice_path) if voice_path else default_voice()
-    from natural_speech import voice_ready, synthesize_kokoro, speech_chunks
+    from natural_speech import voice_ready, synthesize_kokoro, speech_plan, write_speech_pause
     if voice_path is None or not voice_ready(voice_path):
         raise RuntimeError("Voice model missing. Run setup_studio.ps1 or select a Piper .onnx voice with its .onnx.json configuration.")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -316,14 +334,15 @@ def synthesize_speech(text: str, destination: Path, voice_path: Path | None = No
                     from piper import PiperVoice, SynthesisConfig
                     voice = PiperVoice.load(voice_path)
                     # Bound each synthesis call so cancellation is checked during long scripts.
-                    chunks = speech_chunks(text)
+                    chunks = speech_plan(text)
                     with wave.open(str(temporary), "wb") as wav:
-                        for index, chunk in enumerate(chunks):
+                        for index, (chunk, pause) in enumerate(chunks):
                             check_cancel(cancel_check)
                             if progress:
                                 progress(f"Generating speech {index + 1}/{len(chunks)}…")
+                            write_speech_pause(wav, pause, speed)
                             voice.synthesize_wav(chunk, wav, SynthesisConfig(length_scale=1 / speed),
-                                                 set_wav_format=index == 0)
+                                                 set_wav_format=not wav.getnframes())
                     del voice
             check_cancel(cancel_check)
             return publish_output_file(temporary, output, overwrite, reservations)

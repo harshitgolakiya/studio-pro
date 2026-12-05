@@ -1,4 +1,4 @@
-"""OCR, data, and delivery controls hosted by StudioToolsDialog."""
+"""OCR, data, and delivery controls hosted by the Studio tools panel."""
 from pathlib import Path
 import json
 import tkinter as tk
@@ -20,6 +20,8 @@ def build_expansion_tabs(dialog, parent):
         for panel in panels.values():
             panel.pack_forget()
         panels[title].pack(fill="both", expand=True)
+        if title == "Models":
+            models.show()
     def add(title):
         panel = ctk.CTkFrame(content, fg_color="transparent")
         panels[title] = panel
@@ -33,7 +35,7 @@ def build_expansion_tabs(dialog, parent):
     ):
         ExpansionPanel(dialog, add(title), title, actions, formats)
     WorkflowPanel(dialog, add("Advanced workflows"))
-    ModelsPanel(dialog, add("Models"))
+    models = ModelsPanel(dialog, add("Models"))
     from agency_ui import ProjectsPanel, IntegrationsPanel
     ProjectsPanel(dialog, add("Projects & Brand kits"))
     IntegrationsPanel(dialog, add("Integrations & API"))
@@ -45,6 +47,8 @@ def build_expansion_pages(dialog, tabs):
     """Expose each section directly instead of hiding them in More Tools."""
     from studio_workflow_ui import WorkflowPanel, ModelsPanel
     from agency_ui import ProjectsPanel, IntegrationsPanel
+    from object_removal_ui import ObjectRemovalPanel
+    from local_ai_ui import LocalAIPanel
     panels = {}
     from review_ui import ReviewsPanel
     for title, actions, formats in (
@@ -54,7 +58,7 @@ def build_expansion_pages(dialog, tabs):
     ):
         panel_title = "Archives & Delivery" if title == "Archives" else title
         panels[title] = ExpansionPanel(dialog, tabs.add(title), panel_title, actions, formats)
-    for title, cls in (("Advanced workflows", WorkflowPanel), ("Models", ModelsPanel),
+    for title, cls in (("Advanced workflows", WorkflowPanel), ("Models", ModelsPanel), ("Remove objects", ObjectRemovalPanel), ("Local AI", LocalAIPanel),
                        ("Projects", ProjectsPanel), ("Reviews", ReviewsPanel), ("Integrations", IntegrationsPanel)):
         panels[title] = cls(dialog, tabs.add(title))
     return panels
@@ -91,7 +95,8 @@ class ExpansionPanel:
             dialog._button(row, "Choose folder", self.choose_folder).pack(side="left")
         self.selection = ctk.CTkLabel(body, text="No inputs selected", anchor="w", wraplength=620)
         self.selection.pack(fill="x", padx=14, pady=6)
-        ctk.CTkOptionMenu(body, variable=self.action, values=[ACTION_LABELS[a] for a in actions], width=300).pack(anchor="w", padx=14, pady=6)
+        self.action_menu = ctk.CTkOptionMenu(body, variable=self.action, values=[ACTION_LABELS[a] for a in actions], width=300)
+        self.action_menu.pack(anchor="w", padx=14, pady=6)
         self.entry(body, "Output format", self.format, formats)
         if title == "OCR":
             from ocr_engine import OCR_LANGUAGES, DEFAULT_OCR_LANGUAGE

@@ -10,7 +10,7 @@ from PIL import Image
 from agency_templates import save_template,load_template,instantiate_template,list_templates
 from campaign_exports import run_campaign
 from delivery_checks_ui import DeliveryChecksDialog
-from studio_dialog import StudioToolsDialog
+from studio_dialog import StudioToolsPanel
 from ui_dispatch import cancel_widget_callbacks
 
 
@@ -37,7 +37,7 @@ class CampaignTemplateTests(unittest.TestCase):
     def test_project_ui_applies_template_and_preserves_saved_recipe(self):
         with patch('agency_templates.get_app_data_dir',return_value=self.root),patch('agency_projects.get_app_data_dir',return_value=self.root):
             root=ctk.CTk();root.withdraw();root.output_directory=tk.StringVar(master=root,value=str(self.root));root._collect_recipe_settings=lambda:{'rotate_angle':'90°'}
-            dialog=StudioToolsDialog(root);panel=dialog.panels['Projects']
+            dialog=StudioToolsPanel(root);panel=dialog.panels['Projects']
             try:
                 save_template('Acme launch',self.profile,False);panel.refresh_templates();panel.template_menu.set(next(iter(panel.templates)));panel.variables['project'].set('New campaign');panel.apply_template()
                 current=panel.current();self.assertEqual(current['project'],'New campaign');self.assertEqual(current['client'],'Acme');self.assertNotIn('id',current)

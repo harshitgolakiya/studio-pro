@@ -72,7 +72,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "watermark_opacity": 0.7,
     "license_key": "",
     "license_activated": False,
-    "stream_cookie_source": "Auto-Detect Browser (Edge / Chrome)",
+    "stream_cookie_source": "None (Public Streams)",
     "stream_cookie_file": "",
 }
 

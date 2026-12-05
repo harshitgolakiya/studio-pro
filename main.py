@@ -3298,14 +3298,7 @@ class WebPCompressorApp(ctk.CTk):
         return HistoryDialog(self, self._apply_recipe_settings)
 
     def _open_studio_tools(self):
-        from studio_dialog import StudioToolsDialog
-        dialog = getattr(self, "_studio_dialog", None)
-        if dialog is not None and dialog.winfo_exists():
-            dialog.lift()
-            dialog.focus_force()
-            return dialog
-        self._studio_dialog = StudioToolsDialog(self)
-        return self._studio_dialog
+        self._file_workspace.show_library()
 
     def _export_diagnostics_bundle(self) -> None:
         folder = filedialog.askdirectory(title="Save diagnostics bundle to…", parent=self)

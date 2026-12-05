@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
-from PIL import ExifTags, Image, ImageChops, ImageDraw, ImageTk
+from PIL import ExifTags, Image, ImageChops, ImageDraw, ImageOps, ImageTk
 
 from accessibility import enable_keyboard_navigation
 from converter import ConversionResult
@@ -172,16 +172,22 @@ def calculate_comparison_metrics(
 
 
 class ImagePreviewDialog(ctk.CTkToplevel):
+    _CUTOUT_BACKGROUNDS = {"Light": "#f4f4f5", "Dark": "#19191d"}
     def __init__(
         self,
         parent: ctk.CTk,
         source_path: Path,
         result: ConversionResult | None = None,
         on_apply: Callable[[str, int], None] | None = None,
+        *,
+        native_output: bool = False,
+        output_label: str = "COMPRESSED",
+        cutout_preview: bool = False,
     ) -> None:
         super().__init__(parent)
         style_dialog(self, parent)
-        self.title(f"Image Inspection & Diff - {source_path.name}")
+        title = "Compare cutout" if cutout_preview else "Image Inspection & Diff"
+        self.title(f"{title} - {source_path.name}")
         self.geometry("1100x740")
         self.minsize(920, 600)
         set_dialog_owner(self, parent)
@@ -200,6 +206,11 @@ class ImagePreviewDialog(ctk.CTkToplevel):
         )
         self.split_pct = 0.50  # 50% split position
         self.zoom_factor = 1.0
+        self.native_output = native_output
+        self.output_label = output_label
+        self.cutout_preview = cutout_preview
+        self._cutout_background = "Light"
+        self._show_native_pixels = False
 
         self.orig_pil: Image.Image | None = None
         self.conv_pil: Image.Image | None = None
@@ -232,7 +243,7 @@ class ImagePreviewDialog(ctk.CTkToplevel):
         try:
             if self.source_path.exists():
                 with Image.open(self.source_path) as im:
-                    self.orig_pil = im.convert("RGBA")
+                    self.orig_pil = (ImageOps.exif_transpose(im) if self.native_output else im).convert("RGBA")
         except Exception:
             self.orig_pil = None
 
@@ -318,7 +329,7 @@ class ImagePreviewDialog(ctk.CTkToplevel):
         if hasattr(self, "_header_info_label") and self._header_info_label.winfo_exists():
             self._header_info_label.configure(text=info)
 
-        if self.orig_pil is not None and self.conv_pil is not None:
+        if not self.cutout_preview and self.orig_pil is not None and self.conv_pil is not None:
             metrics = calculate_comparison_metrics(self.orig_pil, self.conv_pil)
             psnr_val = metrics["psnr"]
             psnr_text = "∞ dB" if math.isinf(float(psnr_val)) else f"{float(psnr_val):.1f} dB"
@@ -370,6 +381,18 @@ class ImagePreviewDialog(ctk.CTkToplevel):
     def _prepare_display_images(self, max_w: int = 740, max_h: int = 440) -> None:
         if not self.orig_pil:
             return
+        if self._show_native_pixels and self.conv_pil:
+            width, height = self.conv_pil.size
+            view_w, view_h = min(max_w, width), min(max_h, height)
+            left, top = (width - view_w) // 2, (height - view_h) // 2
+            box = (left, top, left + view_w, top + view_h)
+            orig_w, orig_h = self.orig_pil.size
+            source_box = (left * orig_w / width, top * orig_h / height,
+                          (left + view_w) * orig_w / width, (top + view_h) * orig_h / height)
+            self.disp_size = (view_w, view_h)
+            self.disp_orig = self.orig_pil.resize(self.disp_size, Image.Resampling.LANCZOS, box=source_box)
+            self.disp_conv = self.conv_pil.crop(box)
+            return
         w, h = self.orig_pil.size
         base_ratio = min(max_w / w, max_h / h, 1.0)
         eff_ratio = base_ratio * self.zoom_factor
@@ -406,14 +429,14 @@ class ImagePreviewDialog(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             top_bar,
-            text="Drag line horizontally to inspect compression quality",
+            text="Drag the line to compare pixels" if self.native_output else "Drag line horizontally to inspect compression quality",
             font=ctk.CTkFont(size=11),
             text_color=(MUTED_LIGHT, MUTED_DARK),
         ).pack(side="left", padx=16)
 
         ctk.CTkLabel(
             top_bar,
-            text="COMPRESSED ▶",
+            text=f"{self.output_label} ▶",
             font=ctk.CTkFont(size=12, weight="bold"),
             text_color=ACCENT,
         ).pack(side="right")
@@ -456,6 +479,14 @@ class ImagePreviewDialog(ctk.CTkToplevel):
             font=ctk.CTkFont(size=10),
             command=self._zoom_fit,
         ).pack(side="left", padx=2)
+        if self.native_output:
+            ctk.CTkButton(zoom_bar, text="100% center crop", width=104, height=22,
+                          command=self._native_zoom).pack(side="left", padx=2)
+        if self.cutout_preview:
+            background = ctk.CTkOptionMenu(zoom_bar, values=list(self._CUTOUT_BACKGROUNDS), width=90, height=22,
+                                           command=self._set_cutout_background)
+            background.set(self._cutout_background)
+            background.pack(side="left", padx=(8, 0))
 
         self._prepare_display_images(max_w=740, max_h=440)
         disp_w, disp_h = self.disp_size
@@ -464,7 +495,7 @@ class ImagePreviewDialog(ctk.CTkToplevel):
             container,
             width=disp_w,
             height=disp_h,
-            bg=BACKGROUND_DARK,
+            bg=self._CUTOUT_BACKGROUNDS[self._cutout_background] if self.cutout_preview else BACKGROUND_DARK,
             highlightthickness=0,
             cursor="sb_h_double_arrow",
         )
@@ -484,31 +515,45 @@ class ImagePreviewDialog(ctk.CTkToplevel):
 
         self._draw_split_canvas()
 
+    def _set_cutout_background(self, name: str) -> None:
+        self._cutout_background = name
+        self.canvas.configure(bg=self._CUTOUT_BACKGROUNDS[name])
+
     def _on_probe_motion(self, event: tk.Event) -> None:
         """Pixel inspector: source coordinates and RGBA of both images under the pointer."""
         if self.orig_pil is None or not hasattr(self, "probe_lbl"):
+            return
+        if self._show_native_pixels:
+            self.probe_lbl.configure(text="100% output pixels · center crop")
             return
         point = display_to_source(int(event.x), int(event.y), self.disp_size, self.orig_pil.size)
         probe = pixel_probe(self.orig_pil, self.conv_pil, *point) if point else None
         self.probe_lbl.configure(text=format_probe(probe))
 
     def _zoom_in(self) -> None:
+        self._show_native_pixels = False
         if self.zoom_factor < 2.5:
             self.zoom_factor = min(2.5, round(self.zoom_factor + 0.25, 2))
             self._update_zoom()
 
     def _zoom_out(self) -> None:
+        self._show_native_pixels = False
         if self.zoom_factor > 0.5:
             self.zoom_factor = max(0.5, round(self.zoom_factor - 0.25, 2))
             self._update_zoom()
 
     def _zoom_fit(self) -> None:
+        self._show_native_pixels = False
         self.zoom_factor = 1.0
+        self._update_zoom()
+
+    def _native_zoom(self) -> None:
+        self._show_native_pixels = True
         self._update_zoom()
 
     def _update_zoom(self) -> None:
         if hasattr(self, "zoom_lbl"):
-            self.zoom_lbl.configure(text=f"{int(self.zoom_factor * 100)}%")
+            self.zoom_lbl.configure(text="100%" if self._show_native_pixels else f"{int(self.zoom_factor * 100)}%")
         self._prepare_display_images(max_w=740, max_h=440)
         disp_w, disp_h = self.disp_size
         if hasattr(self, "canvas") and self.canvas.winfo_exists():

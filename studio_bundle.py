@@ -16,14 +16,12 @@ def collect_studio(include_shared_assets=True):
             datas.extend(data)
             binaries.extend(native)
             imports.extend(hidden)
-    for folder in (Path("vendor/libreoffice"), Path("vendor/models"), Path("vendor/ghostscript")) if include_shared_assets else ():
-        # macOS keeps LibreOffice's signed .app, framework symlinks, and native
-        # layout intact via the post-build staging step.
-        if sys.platform == "darwin" and folder.name == "libreoffice":
-            continue
+    for folder in (Path("vendor/models"), Path("vendor/ghostscript")) if include_shared_assets else ():
         if not folder.is_dir():
             continue
         for path in folder.rglob("*"):
+            if folder.name == "models" and path.relative_to(folder).parts[0] in {"translation", "ocr", "image-ai", "ollama-speech"}:
+                continue
             if path.is_file() and ".cache" not in path.parts and "$PLUGINSDIR" not in path.parts and not path.name.startswith((".~lock.", "~$")) and path.suffix.lower() not in {".msi", ".log", ".download", ".lock", ".nsis", ".tmp"}:
                 datas.append((str(path), str(path.parent)))
     if include_shared_assets and sys.platform == "darwin" and Path("vendor/ghostscript/bin/gs").is_file():
@@ -40,5 +38,5 @@ def collect_studio(include_shared_assets=True):
                     "ocr_engine", "pdf_advanced", "office_edit", "data_tools", "archive_tools", "model_catalog",
                     "translation_engine", "subtitle_tools", "studio_actions", "studio_expansion_ui",
                     "studio_workflows", "studio_workflow_ui", "agency_projects", "agency_ui", "agency_integrations", "print_tools",
-                    "yaml", "defusedxml", "cv2"])
+                    "local_ai_ui", "local_ai_text", "ollama_runtime", "yaml", "defusedxml", "cv2"])
     return datas, binaries, imports

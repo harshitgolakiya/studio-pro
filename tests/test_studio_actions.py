@@ -95,13 +95,13 @@ class StudioActionTests(unittest.TestCase):
     def test_dialog_builds_expansion_panels(self):
         import customtkinter as ctk
         import tkinter as tk
-        from studio_dialog import StudioToolsDialog
+        from studio_dialog import StudioToolsPanel
         root = ctk.CTk()
         root.withdraw()
         root.output_directory = tk.StringVar(master=root, value=tempfile.gettempdir())
         dialog = None
         try:
-            dialog = StudioToolsDialog(root)
+            dialog = StudioToolsPanel(root)
             root.update()
             self.assertGreater(len(dialog._actions), 20)
         finally:
