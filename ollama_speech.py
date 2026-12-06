@@ -9,8 +9,9 @@ import sys
 import wave
 
 from local_ai_text import _json, _request, pull_model
-from natural_speech import speech_plan, write_speech_pause
+from natural_speech import DEFAULT_PARAGRAPH_PAUSE, speech_plan, write_speech_pause
 from ollama_runtime import find_runtime, install_runtime, runtime_package, start_runtime, stop_runtime
+from spoken_numbers import expand_english_numbers
 from studio_runtime import StagedOutput, check_cancel, model_directory
 
 
@@ -101,8 +102,12 @@ def remove_speech_model(model: SpeechModel) -> None:
         shutil.rmtree(folder)
 
 
-def synthesize_ollama_speech(text, destination, model, *, overwrite=False, cancel_check=None, progress=None):
-    plan = speech_plan(text, limit=1500)
+def synthesize_ollama_speech(text, destination, model, *, english_numbers=False,
+                            paragraph_pause=DEFAULT_PARAGRAPH_PAUSE, overwrite=False,
+                            cancel_check=None, progress=None):
+    if english_numbers:
+        text = expand_english_numbers(text)
+    plan = speech_plan(text, limit=1500, paragraph_pause=paragraph_pause)
     if not plan:
         raise ValueError("Enter text to speak.")
     if not model.manifest.is_file():

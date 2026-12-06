@@ -16,6 +16,7 @@ from typing import Callable
 import wave
 
 from converter import ConversionResult
+from natural_speech import DEFAULT_PARAGRAPH_PAUSE
 from studio_runtime import StudioCancelled, check_cancel, model_directories, model_directory, model_file
 from utils import format_saved_percentage, publish_output_file, reserve_output_path, release_output_path
 
@@ -308,7 +309,8 @@ def transcribe_batch(sources: list[Path], output_dir: Path,
 def synthesize_speech(text: str, destination: Path, voice_path: Path | None = None,
                       speed: float = 1.0, overwrite: bool = False,
                       cancel_check: Callable[[], bool] | None = None,
-                      progress: Callable[[str], None] | None = None) -> Path:
+                      progress: Callable[[str], None] | None = None, *,
+                      paragraph_pause: float = DEFAULT_PARAGRAPH_PAUSE) -> Path:
     check_cancel(cancel_check)
     if not text.strip():
         raise ValueError("Enter text to speak")
@@ -329,12 +331,13 @@ def synthesize_speech(text: str, destination: Path, voice_path: Path | None = No
             with speech_slot(cancel_check):
                 check_cancel(cancel_check)
                 if voice_path.name.endswith('.voice.json'):
-                    synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress)
+                    synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress,
+                                      paragraph_pause=paragraph_pause)
                 else:
                     from piper import PiperVoice, SynthesisConfig
                     voice = PiperVoice.load(voice_path)
                     # Bound each synthesis call so cancellation is checked during long scripts.
-                    chunks = speech_plan(text)
+                    chunks = speech_plan(text, paragraph_pause=paragraph_pause)
                     with wave.open(str(temporary), "wb") as wav:
                         for index, (chunk, pause) in enumerate(chunks):
                             check_cancel(cancel_check)

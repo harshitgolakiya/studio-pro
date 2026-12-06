@@ -6,10 +6,19 @@ import unittest
 from unittest.mock import patch
 import wave
 from natural_speech import preview_script, speech_chunks, speech_plan, write_speech_pause, install_voice_descriptors, voice_ready
+from speech_pronunciation import apply_pronunciations, parse_pronunciations
 from studio_runtime import StudioCancelled
 
 
 class NaturalSpeechTests(unittest.TestCase):
+    def test_pronunciations_match_exact_whole_terms_and_apply_only_once(self):
+        rules = parse_pronunciations("US => you ess\nNew York => new yawk\nNew => fresh\nfresh => crisp")
+        source = "Tell us in New York, US. A New sign for USDC."
+        self.assertEqual(apply_pronunciations(source, rules),
+                         "Tell us in new yawk, you ess. A fresh sign for USDC.")
+        with self.assertRaisesRegex(ValueError, "Line 2 repeats"):
+            parse_pronunciations("US => you ess\nUS => united states")
+
     def test_paragraphs_and_sentence_boundaries_are_preserved(self):
         text = 'That is wonderful! Really?\n\nTake your time. ' + ('A long sentence. ' * 120)
         chunks = speech_chunks(text)
@@ -18,8 +27,11 @@ class NaturalSpeechTests(unittest.TestCase):
         self.assertEqual(' '.join(' '.join(chunks).split()), ' '.join(text.split()))
 
     def test_paragraph_pause_is_longer_than_a_synthesis_chunk_boundary(self):
-        plan = speech_plan("An unusually long sentence is split here.\n\nA fresh paragraph.", limit=24)
+        script = "An unusually long sentence is split here.\n\nA fresh paragraph."
+        plan = speech_plan(script, limit=24)
         self.assertEqual([pause for _, pause in plan], [0.0, 0.03, 0.26])
+        self.assertEqual(speech_plan(script, limit=24, paragraph_pause=1.25),
+                         [*plan[:-1], (plan[-1][0], 1.25)])
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'pacing.wav'
@@ -35,6 +47,21 @@ class NaturalSpeechTests(unittest.TestCase):
         first = "The first draft is ready to share with the team."
         self.assertEqual(preview_script(first + " Please read " + "the report " * 60, limit=63), first)
         self.assertEqual(preview_script("Please read the document carefully", limit=25), "Please read the document")
+
+    def test_narration_prefers_dialogue_and_clause_boundaries(self):
+        opening = "“Are we ready to go?”"
+        clause = "Dr. Maya Rao opened the report,"
+        text = f"{opening} {clause} then she looked around the room."
+        plan = speech_plan(text, limit=32)
+        self.assertEqual(plan[0], (opening, 0.0))
+        self.assertEqual(plan[1], (clause, 0.09))
+        self.assertEqual(plan[2][1], 0.06)
+        self.assertEqual(" ".join(chunk for chunk, _ in plan), text)
+
+    def test_preview_does_not_stop_at_a_title_or_initial(self):
+        opening = "Around half an hour after breakfast, Dr. Maya A. Rao opened the report."
+        text = opening + " “Are we ready?” She waited for a response."
+        self.assertEqual(preview_script(text, limit=76), opening)
 
     def test_document_voiceover_uses_readable_text_and_preserves_paragraphs(self):
         from doc_converter import to_plain_text

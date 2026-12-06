@@ -6,9 +6,19 @@ from unittest.mock import Mock, patch
 import wave
 
 import ollama_speech
+from spoken_numbers import expand_english_numbers
 
 
 class OllamaSpeechTests(unittest.TestCase):
+    def test_english_number_expansion_preserves_sign_precision_and_non_targets(self):
+        self.assertEqual(
+            expand_english_numbers("Growth was -3.50%. Pay $1,250.01, then $.50 and $1."),
+            "Growth was minus three point five zero percent. "
+            "Pay one thousand two hundred fifty dollars and one cent, then fifty cents and one dollar.",
+        )
+        intact = "Meet at 8:30. See v2.1.5, C$15, $1.234, $1,25, 5%+6%, https://example.test/$25 and `$1`."
+        self.assertEqual(expand_english_numbers(intact), intact)
+
     def test_ollama_voice_selection_follows_device_support(self):
         with patch("ollama_speech.sys.platform", "win32"), patch("ollama_speech.platform.machine", return_value="AMD64"):
             self.assertEqual(ollama_speech.speech_model().tag, "lfm3-audio:2b-q4_K_M")
@@ -63,6 +73,15 @@ class OllamaSpeechTests(unittest.TestCase):
                 self.assertEqual(audio.readframes(1), b"\x01\x00")
                 audio.setpos(6241)
                 self.assertEqual(audio.readframes(1), b"\x01\x00")
+            ollama_speech.synthesize_ollama_speech("One.\n\nTwo.", output, model,
+                                                  paragraph_pause=1.25, overwrite=True)
+            with wave.open(str(output), "rb") as audio:
+                self.assertEqual(audio.getnframes(), 30002)
+            narration = "The budget is $1,250 and growth is 3.5%."
+            ollama_speech.synthesize_ollama_speech(narration, output, model, overwrite=True)
+            self.assertEqual(sections[-1], narration)
+            ollama_speech.synthesize_ollama_speech(narration, output, model, english_numbers=True, overwrite=True)
+            self.assertEqual(sections[-1], "The budget is one thousand two hundred fifty dollars and growth is three point five percent.")
             previous = output.read_bytes()
             request.side_effect = RuntimeError("interrupted stream")
             with self.assertRaisesRegex(RuntimeError, "interrupted stream"):

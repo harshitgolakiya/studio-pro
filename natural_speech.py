@@ -1,8 +1,8 @@
 """Kokoro voices using the existing local sherpa-onnx runtime."""
 import json
+from bisect import bisect_right
 from pathlib import Path
 import re
-import textwrap
 import wave
 
 VOICES = {
@@ -10,7 +10,14 @@ VOICES = {
     'bf_emma': (21, 'Emma · UK female'), 'bm_daniel': (24, 'Daniel · UK male'),
 }
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?。！？])\s+")
+_SENTENCE_BREAK = re.compile(r"""(?P<mark>[.!?。！？])["'”’»）)\]]*""")
+_ABBREVIATION = re.compile(
+    r"(?<!\w)(?:(?:mr|mrs|ms|mx|dr|prof|sr|jr|st|vs|e\.g|i\.e|a\.m|p\.m)|[a-z](?:\.[a-z])*)\.$",
+    re.IGNORECASE,
+)
+_CLAUSE_BREAK = re.compile(r"[,;:—–](?=\s)|[，；：]")
+_SPACE = re.compile(r"\s+")
+DEFAULT_PARAGRAPH_PAUSE = 0.26
 
 
 def install_voice_descriptors(folder):
@@ -40,36 +47,63 @@ def voice_label(path):
     return None
 
 
+def _sentence_ends(text):
+    for match in _SENTENCE_BREAK.finditer(text):
+        mark = match.group("mark")
+        if mark in ".!?" and match.end() < len(text) and not text[match.end()].isspace():
+            continue
+        if mark == ".":
+            end = match.start() + 1
+            if _ABBREVIATION.search(text, max(0, end - 20), end):
+                continue
+        yield match.end()
+
+
 def speech_chunks(text, *, limit=800):
-    # Keep paragraph breaks and sentence punctuation; split only oversized paragraphs.
-    chunks = []
-    for paragraph in _PARAGRAPH_BREAK.split(text.strip()):
-        if len(paragraph) <= limit:
-            if paragraph.strip():
-                chunks.append(paragraph)
-        else:
-            current = ''
-            for sentence in _SENTENCE_BREAK.split(paragraph):
-                for piece in textwrap.wrap(sentence, width=limit, replace_whitespace=False):
-                    if current and len(current) + len(piece) + 1 > limit:
-                        chunks.append(current);current = ''
-                    current = (current + ' ' + piece).strip()
-            if current:chunks.append(current)
-    return chunks
+    return [chunk for chunk, _ in speech_plan(text, limit=limit)]
 
 
-def speech_plan(text, *, limit=800):
+def _last_boundary(ends, cutoff, minimum):
+    index = bisect_right(ends, cutoff) - 1
+    if index >= 0 and ends[index] >= minimum:
+        return ends[index]
+    return None
+
+
+def _paragraph_plan(paragraph, limit):
+    sentence_ends = list(_sentence_ends(paragraph))
+    clause_ends = [match.end() for match in _CLAUSE_BREAK.finditer(paragraph)]
+    start = 0
+    pause = 0.0
+    while len(paragraph) - start > limit:
+        cutoff = start + limit
+        minimum = start + max(1, limit // 2)
+        end = _last_boundary(sentence_ends, cutoff, minimum)
+        next_pause = 0.09
+        if end is None:
+            end = _last_boundary(clause_ends, cutoff, minimum)
+            next_pause = 0.06
+        if end is None:
+            end = max((space.start() for space in _SPACE.finditer(paragraph, start + 1, cutoff + 1)),
+                      default=cutoff)
+            next_pause = 0.03
+        yield paragraph[start:end].rstrip(), pause
+        space = _SPACE.match(paragraph, end)
+        start = space.end() if space else end
+        pause = next_pause
+    if start < len(paragraph):
+        yield paragraph[start:], pause
+
+
+def speech_plan(text, *, limit=800, paragraph_pause=DEFAULT_PARAGRAPH_PAUSE):
     """Pair each chunk with a pause before it, based on the source boundary."""
     plan = []
+    if limit < 1:
+        raise ValueError("Speech chunk limit must be positive.")
     for paragraph in _PARAGRAPH_BREAK.split(text.strip()):
-        for index, chunk in enumerate(speech_chunks(paragraph, limit=limit)):
-            if not plan:
-                pause = 0.0
-            elif index == 0:
-                pause = 0.26
-            else:
-                pause = 0.09 if plan[-1][0].rstrip("\"'”’)]").endswith((".", "!", "?", "。", "！", "？")) else 0.03
-            plan.append((chunk, pause))
+        paragraph = paragraph.strip()
+        for index, (chunk, pause) in enumerate(_paragraph_plan(paragraph, limit)):
+            plan.append((chunk, paragraph_pause if plan and index == 0 else pause))
     return plan
 
 
@@ -86,7 +120,7 @@ def preview_script(text, limit=400):
     if len(text) <= limit:
         return text
     sample = text[:limit]
-    sentence_end = max((match.start() for match in _SENTENCE_BREAK.finditer(sample)), default=0)
+    sentence_end = max((end for end in _sentence_ends(text[:limit + 1]) if end <= limit), default=0)
     if sentence_end >= min(40, limit):
         return sample[:sentence_end].rstrip()
     if text[limit].isspace() or sample[-1].isspace():
@@ -95,7 +129,8 @@ def preview_script(text, limit=400):
     return words[0].rstrip() if len(words) == 2 else sample.rstrip()
 
 
-def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress):
+def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress, *,
+                      paragraph_pause=DEFAULT_PARAGRAPH_PAUSE):
     import sherpa_onnx
     import numpy as np
     from studio_runtime import check_cancel
@@ -109,7 +144,7 @@ def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress
     if not config.validate():raise RuntimeError('Natural voice pack is incomplete. Reinstall it in Preferences → Extra features.')
     if progress:progress('Loading natural voice…')
     engine = sherpa_onnx.OfflineTts(config)
-    chunks = speech_plan(text, limit=480)
+    chunks = speech_plan(text, limit=480, paragraph_pause=paragraph_pause)
     with wave.open(str(temporary), 'wb') as wav:
         wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(engine.sample_rate)
         for index, (chunk, pause) in enumerate(chunks):
