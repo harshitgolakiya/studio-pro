@@ -27,7 +27,7 @@ class OfficePackTests(unittest.TestCase):
 
             with patch("office_pack.office_download", return_value=release), patch("model_catalog._download") as fetch, \
                  patch("office_pack._extract", side_effect=extract), patch("office_pack.run_engine", return_value="LibreOffice 26.2.6.2"):
-                self.assertEqual(office_pack.install_office(destination=target), office_executable(target))
+                self.assertEqual(office_pack.install_office(destination=target), office_executable(target).resolve())
             self.assertEqual(fetch.call_args.kwargs["sha256"], release.sha256)
             self.assertTrue(office_executable(target).is_file())
             self.assertEqual(list(target.parent.iterdir()), [target])
