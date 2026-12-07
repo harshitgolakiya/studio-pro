@@ -137,6 +137,7 @@ def catalog() -> list[ModelEntry]:
                    sha256="cab19978adc306622fe37ef60d4a52103b99c98141d499c2a2366a7ed1255dbe"),
         ModelEntry('voice-kokoro-v1', 'voice', 'Natural English voices — Kokoro', 'English (US / UK)',
                    350, 'kokoro-v1', 'model.onnx', bundle_archive=_SHERPA + 'tts-models/kokoro-multi-lang-v1_0.tar.bz2'),
+        _voice("en_US", "lessac", "medium", "English (US)", 64),
         _whisper("base.en", "Systran/faster-whisper-base.en", "English only", 145),
         _whisper("base", "Systran/faster-whisper-base", "99 languages, fastest", 145),
         _whisper("small", "Systran/faster-whisper-small", "99 languages, balanced", 485),
@@ -278,7 +279,7 @@ def remove(entry: ModelEntry) -> None:
 
 def _download(url: str, destination: Path, sha256: str = "", label: str = "",
               progress: Callable[[str], None] | None = None,
-              cancel_check: Callable[[], bool] | None = None) -> None:
+              cancel_check: Callable[[], bool] | None = None, *, download_progress=None) -> None:
     """Stream to a ``.download`` sibling, verify, then move into place."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".download", delete=False) as stream:
@@ -295,10 +296,13 @@ def _download(url: str, destination: Path, sha256: str = "", label: str = "",
                 digest.update(chunk)
                 received += len(chunk)
                 percent = int(received * 100 / total) if total else received // (1024 * 1024)
-                if progress and percent != reported:
+                if percent != reported:
                     reported = percent
-                    progress(f"Downloading {label or destination.name}: "
-                             + (f"{percent}%" if total else f"{percent} MB"))
+                    if download_progress:
+                        download_progress(f"Downloading {label or destination.name}", received, total)
+                    elif progress:
+                        progress(f"Downloading {label or destination.name}: "
+                                 + (f"{percent}%" if total else f"{percent} MB"))
         if sha256 and digest.hexdigest().lower() != sha256.lower():
             raise RuntimeError(f"Checksum mismatch for {destination.name}; the download was discarded")
         temporary.replace(destination)
@@ -315,7 +319,7 @@ def _repository_files(repo: str) -> list[str]:
 
 
 def install(entry: ModelEntry, progress: Callable[[str], None] | None = None,
-            cancel_check: Callable[[], bool] | None = None) -> Path:
+            cancel_check: Callable[[], bool] | None = None, *, download_progress=None) -> Path:
     """Download one model. A partial install never leaves the marker file behind."""
     check_cancel(cancel_check)
     if entry.kind == "speech-ai":
@@ -323,10 +327,10 @@ def install(entry: ModelEntry, progress: Callable[[str], None] | None = None,
         speech = speech_model()
         if not speech:
             raise RuntimeError("This AI voice is unavailable on this device.")
-        return install_speech_model(speech, progress, cancel_check)
+        return install_speech_model(speech, progress, cancel_check, download_progress=download_progress)
     if entry.kind == "office":
         from office_pack import install_office
-        return install_office(progress, cancel_check).parent
+        return install_office(progress, cancel_check, download_progress=download_progress).parent
     if is_installed(entry):
         return entry_path(entry)
     folder = model_directories(model_directory())[0] / entry.folder
@@ -334,7 +338,10 @@ def install(entry: ModelEntry, progress: Callable[[str], None] | None = None,
         if entry.bundle_archive:
             with tempfile.TemporaryDirectory(prefix='shadow-voice-pack-') as td:
                 packed = Path(td) / 'voices.tar.bz2'
-                _download(entry.bundle_archive, packed, label=entry.label, progress=progress, cancel_check=cancel_check)
+                _download(entry.bundle_archive, packed, label=entry.label, progress=progress,
+                          cancel_check=cancel_check, download_progress=download_progress)
+                if progress:
+                    progress(f"Installing {entry.label}…")
                 extracted = Path(td) / 'unpacked'
                 with tarfile.open(packed) as archive:
                     archive.extractall(extracted, filter='data')
@@ -358,12 +365,15 @@ def install(entry: ModelEntry, progress: Callable[[str], None] | None = None,
             # The marker goes last so an interrupted install is not mistaken for a complete one.
             for name in sorted(names, key=lambda item: item == entry.marker):
                 _download(f"{_HF}/{entry.repo}/resolve/main/{name}", folder / name, label=f"{entry.label} ({name})",
-                          progress=progress, cancel_check=cancel_check)
+                          progress=progress, cancel_check=cancel_check, download_progress=download_progress)
         elif entry.archive:
             url, member_suffix, saved = entry.archive
             with tempfile.TemporaryDirectory(prefix="shadow-model-") as td:
                 packed = Path(td) / "model.tar.bz2"
-                _download(url, packed, label=entry.label, progress=progress, cancel_check=cancel_check)
+                _download(url, packed, label=entry.label, progress=progress,
+                          cancel_check=cancel_check, download_progress=download_progress)
+                if progress:
+                    progress(f"Installing {entry.label}…")
                 with tarfile.open(packed) as archive:
                     member = next((m for m in archive if m.isfile() and ("/" + m.name).endswith(member_suffix)), None)
                     if member is None:
@@ -379,7 +389,7 @@ def install(entry: ModelEntry, progress: Callable[[str], None] | None = None,
         else:
             for url, name in sorted(entry.files, key=lambda item: item[1] == entry.marker):
                 _download(url, folder / name, sha256=entry.sha256, label=entry.label,
-                          progress=progress, cancel_check=cancel_check)
+                          progress=progress, cancel_check=cancel_check, download_progress=download_progress)
     except OSError as exc:
         raise RuntimeError(f"Could not download {entry.label}. Check the internet connection and try again. ({exc})")
     if not is_installed(entry):

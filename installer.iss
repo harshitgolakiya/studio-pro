@@ -1,5 +1,5 @@
 #define MyAppName "Shadow Media Studio Pro"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.3"
 #define MyAppPublisher "Shadow Media Studio"
 #define MyAppExeName "Shadow.exe"
 #ifndef MyAppSource
@@ -58,7 +58,9 @@ Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription:
 Name: "contextmenu"; Description: "Add 'Compress with Shadow Media Studio' to Windows Explorer context menu"; GroupDescription: "Windows Explorer Integration:"
 
 [Files]
-Source: "{#MyAppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Downloadable models are installed by Preferences into the user's profile.
+Source: "{#MyAppSource}\*"; DestDir: "{app}"; Excludes: "\_internal\vendor\models\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyAppSource}\_internal\vendor\models\licenses\*"; DestDir: "{app}\_internal\vendor\models\licenses"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

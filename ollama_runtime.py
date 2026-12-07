@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import atexit
+import logging
 from pathlib import Path
 import os
 import platform
@@ -19,6 +20,7 @@ import zipfile
 from studio_runtime import check_cancel
 
 
+_log = logging.getLogger(__name__)
 _VERSION = "v0.40.21"
 _MAC = ("ollama-darwin.tgz", "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac", 191_122_583)
 _PACKAGES = {
@@ -75,7 +77,7 @@ def _extract_runtime(archive: Path, target: Path, cancel_check=None) -> None:
                 package.extract(item, target, filter="data")
 
 
-def install_runtime(progress=None, cancel_check=None) -> Path:
+def install_runtime(progress=None, cancel_check=None, *, download_progress=None) -> Path:
     from model_catalog import _download
 
     target = _runtime_root().resolve()
@@ -90,7 +92,8 @@ def install_runtime(progress=None, cancel_check=None) -> Path:
         working = Path(directory)
         archive = working / name
         _download(f"https://github.com/ollama/ollama/releases/download/{_VERSION}/{name}", archive,
-                  sha256=sha256, label="Ollama runtime", progress=progress, cancel_check=cancel_check)
+                  sha256=sha256, label="Ollama runtime", progress=progress, cancel_check=cancel_check,
+                  download_progress=download_progress)
         stage = working / "runtime"
         stage.mkdir()
         if progress:
@@ -166,9 +169,12 @@ def start_runtime(executable: Path, cancel_check=None, *, models_directory: Path
                     except OllamaError:
                         time.sleep(0.2)
                 log.seek(0, os.SEEK_END)
-                log.seek(max(0, log.tell() - 1200))
-                detail = log.read().decode(errors="replace").strip()
-                raise RuntimeError(f"Shadow could not start a local-only Ollama server. {detail}")
+                log.seek(max(0, log.tell() - 8000))
+                output = log.read().decode(errors="replace")
+                _log.debug("Ollama startup output:\n%s", output.rstrip())
+                errors = [line.removeprefix("Error:").strip() for line in output.splitlines() if line.startswith("Error:")]
+                detail = errors[-1] if errors else "The local runtime did not become ready."
+                raise RuntimeError(f"Shadow could not start the local Ollama runtime. {detail}")
             except Exception:
                 stop_runtime(models_directory)
                 raise

@@ -236,6 +236,9 @@ class ModelsPanel:
         self.cards = {}
         self.sections = []
         self.active_key = None
+        self.download_status = None
+        self.download_fraction = None
+        self.download_bars = {}
         self.columns = 0
         self.wrap_width = 0
         self.visible_keys = set()
@@ -260,6 +263,8 @@ class ModelsPanel:
         dialog._button(toolbar, "Install from file…", self.import_file, width=128).pack(side="right")
         dialog._button(toolbar, "Local AI setup", lambda: dialog._master._file_workspace.nav_buttons['Local AI'].invoke(),
                        width=110).pack(side="right", padx=(0, 8))
+        ctk.CTkLabel(self.parent, text="Download the models you need. They run offline once installed.",
+                     text_color=MUTED, anchor="w").pack(fill="x", padx=14, pady=(0, 8))
         self.removable_only = tk.BooleanVar(master=self.parent, value=False)
         ctk.CTkCheckBox(self.parent, text="Show only removable features", variable=self.removable_only,
                         command=self.refresh).pack(anchor="w", padx=14, pady=(0, 4))
@@ -303,12 +308,16 @@ class ModelsPanel:
                     description.grid(row=1, column=0, columnspan=2, sticky="ew", padx=14, pady=(2, 0))
                 status = ctk.CTkLabel(tile, text="", text_color=MUTED, font=ctk.CTkFont(size=11), justify="left", anchor="w", height=18)
                 status.grid(row=2, column=0, columnspan=2, sticky="sw", padx=14, pady=(10, 0))
+                bar = ctk.CTkProgressBar(tile, height=6, progress_color=ACCENT)
+                bar.grid(row=3, column=0, columnspan=2, sticky="ew", padx=14, pady=(5, 0))
+                bar.grid_remove()
+                self.download_bars[entry.key] = bar
                 button = dialog._button(tile, "Download", lambda item=entry: self.install(item), width=82)
-                button.grid(row=3, column=1, sticky="se", padx=(4, 12), pady=(6, 10))
+                button.grid(row=4, column=1, sticky="se", padx=(4, 12), pady=(6, 10))
                 if transferable(entry):
                     save = dialog._button(tile, "Save file…", lambda item=entry: self.choose_save(item), width=74)
                     save.configure(fg_color="transparent", hover_color=BORDER, text_color=(ACCENT_TEXT_LIGHT, ACCENT_TEXT_DARK))
-                    save.grid(row=3, column=0, sticky="w", padx=(12, 0), pady=(6, 10))
+                    save.grid(row=4, column=0, sticky="w", padx=(12, 0), pady=(6, 10))
                 self.cards[entry.key] = (entry, tile, label, description, status, button)
         self.parent.bind("<Configure>", self.layout, add="+")
         self.layout()
@@ -344,6 +353,8 @@ class ModelsPanel:
 
         if not self.dialog._busy:
             self.active_key = None
+            self.download_status = None
+            self.download_fraction = None
         if not self.cards:
             return
         included_bytes = 0
@@ -366,8 +377,15 @@ class ModelsPanel:
                     self.sizes[entry.key] = size
                     availability = f"Installed · {format_file_size(size)}\n{download}"
             if entry.key == self.active_key:
-                availability = "Removing…" if installed else "Downloading…"
+                availability = self.download_status or ("Removing…" if installed else "Downloading…")
             status.configure(text=availability)
+            bar = self.download_bars[entry.key]
+            if entry.key == self.active_key and self.download_status is not None:
+                self._show_download_bar(bar)
+            else:
+                bar.stop()
+                bar.configure(mode="determinate")
+                bar.grid_remove()
             if bundled:
                 button.grid_remove()
                 continue
@@ -381,6 +399,8 @@ class ModelsPanel:
         included = format_file_size(included_bytes)
         self.storage_summary.configure(text=f"Removable features · {removable}\nIncluded features · {included}")
         visible = set(self.sizes if self.removable_only.get() else self.cards)
+        if self.download_status is not None:
+            visible.add(self.active_key)
         if visible != self.visible_keys:
             self.visible_keys = visible
             self.layout(force=True)
@@ -389,14 +409,50 @@ class ModelsPanel:
         else:
             self.empty.pack(anchor="w", padx=12, pady=12)
 
+    def _show_download_bar(self, bar):
+        if self.download_fraction is None:
+            if bar.cget("mode") != "indeterminate":
+                bar.configure(mode="indeterminate")
+                bar.start()
+        else:
+            if bar.cget("mode") != "determinate":
+                bar.stop()
+                bar.configure(mode="determinate")
+            bar.set(self.download_fraction)
+        bar.grid()
+
+    def _report_download(self, key, message, fraction=None):
+        if key != self.active_key or not self.dialog._busy:
+            return
+        self.download_status = message
+        self.download_fraction = fraction
+        self.cards[key][4].configure(text=message)
+        self._show_download_bar(self.download_bars[key])
+
     def install(self, entry):
         from model_catalog import install
 
         if self.dialog._busy:
             return
         self.active_key = entry.key
+        self.download_status = "Preparing download…"
+
         def work(progress):
-            return install(entry, progress, self.dialog._cancel.is_set)
+            def report(message, fraction=None):
+                progress(message)
+                self.dialog._bridge.post(lambda: self._report_download(entry.key, message, fraction))
+
+            def transfer(label, received, total):
+                size = format_file_size(received)
+                if total > 0:
+                    fraction = max(0.0, min(received / total, 1.0))
+                    percent = min(received * 100 // total, 100)
+                    report(f"{label}…\n{size} of {format_file_size(total)} · {percent}%", fraction)
+                else:
+                    report(f"{label}…\n{size} downloaded")
+
+            return install(entry, report, self.dialog._cancel.is_set, download_progress=transfer)
+
         self.dialog._run(work, describe_result=lambda _: f"Installed {entry.label}. Available offline.")
         if self.dialog._busy:
             self.dialog.status.set(f"Preparing to download {entry.label}…")
