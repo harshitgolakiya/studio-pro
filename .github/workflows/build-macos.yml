@@ -4,7 +4,12 @@ name: Build macOS App
 # (e.g. `git tag v2.0.0 && git push --tags`) so tagged releases always have
 # a matching macOS build attached.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      apple_silicon_only:
+        description: Build the Apple Silicon installer with downloadable models
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
@@ -14,12 +19,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-14        # Apple Silicon (arm64): M-series and A18 Pro MacBook Neo
-            arch_label: apple-silicon
-          - runner: macos-15-intel  # Intel (x86_64); macos-13 was retired and never gets a runner
-            arch_label: intel
+        include: ${{ fromJSON(inputs.apple_silicon_only && '[{"runner":"macos-15","arch_label":"apple-silicon"}]' || '[{"runner":"macos-15","arch_label":"apple-silicon"},{"runner":"macos-15-intel","arch_label":"intel"}]') }}
     runs-on: ${{ matrix.runner }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      SHADOW_MAC_DOWNLOADABLE_MODELS: ${{ inputs.apple_silicon_only && '1' || '0' }}
     # A healthy build takes 2-5 minutes. Without this, a hung step (e.g. a test
     # blocked on a modal dialog) runs to GitHub's 6-hour default.
     timeout-minutes: 90
@@ -31,6 +35,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-studio.txt
 
       - name: Install Python dependencies
         run: python -m pip install -r requirements-studio.txt
@@ -38,7 +46,9 @@ jobs:
       - name: Install FFmpeg via Homebrew
         run: |
           brew install ffmpeg ghostscript
-          bash setup_studio_macos.sh
+          if [[ "$SHADOW_MAC_DOWNLOADABLE_MODELS" != "1" ]]; then
+            bash setup_studio_macos.sh
+          fi
 
       - name: Stage bundled FFmpeg binaries
         run: |
@@ -58,7 +68,16 @@ jobs:
       - name: Source runtime regression
         run: python -c "from pathlib import Path; from studio_smoke import run; raise SystemExit(run(Path('studio-verification/source-smoke.json')))"
 
+      - name: Run focused release tests
+        if: inputs.apple_silicon_only
+        timeout-minutes: 10
+        run: |
+          for suite in test_ollama_speech test_ollama_runtime test_office_pack test_feature_files test_local_ai_text; do
+            python -m unittest discover -s tests -p "$suite.py" -v
+          done
+
       - name: Run automated tests
+        if: '!inputs.apple_silicon_only'
         timeout-minutes: 25
         env:
           SHADOW_TEST_FULL_STUDIO: "1"
@@ -73,6 +92,9 @@ jobs:
         timeout-minutes: 8
         run: |
           export SHADOW_SMOKE_TRACE=1
+          if [[ "$SHADOW_MAC_DOWNLOADABLE_MODELS" == "1" ]]; then
+            export SHADOW_MODEL_DIR="$PWD/vendor/models"
+          fi
           dist/Shadow.app/Contents/MacOS/Shadow --studio-smoke-report "$PWD/studio-verification/packaged-smoke.json" &
           task_smoke_pid=$!
           while kill -0 "$task_smoke_pid" 2>/dev/null; do
@@ -81,6 +103,30 @@ jobs:
             sleep 15
           done
           wait "$task_smoke_pid"
+
+      - name: Verify compact bundle and writable model directory
+        if: inputs.apple_silicon_only
+        run: |
+          test "$(lipo -archs dist/Shadow.app/Contents/MacOS/Shadow)" = arm64
+          test "$(plutil -extract CFBundleShortVersionString raw dist/Shadow.app/Contents/Info.plist)" = 2.0.3
+          cat > "$RUNNER_TEMP/verify_shadow_download.py" <<'PY'
+          from pathlib import Path
+          from model_catalog import find_entry, install, is_installed
+          from ollama_speech import models_folder
+          from settings import get_app_data_dir
+          from studio_runtime import resource_root
+
+          bundle_models = resource_root() / 'vendor' / 'models'
+          assert not (bundle_models / 'whisper-base').exists()
+          assert not (bundle_models / 'voices').exists()
+          user_models = get_app_data_dir().resolve() / 'models'
+          assert models_folder() == user_models / 'ollama-speech'
+          profile = find_entry('color-cmyk')
+          assert install(profile).resolve().is_relative_to(user_models)
+          assert is_installed(profile)
+          PY
+          dist/Shadow.app/Contents/MacOS/Shadow --run-hook-script "$RUNNER_TEMP/verify_shadow_download.py"
+          codesign --verify --deep --strict dist/Shadow.app
 
       - name: Upload verification reports
         if: always()
@@ -131,6 +177,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           ./sign_macos.sh "dist/Shadow.app" "installer/Shadow-Media-Studio-Setup-${{ matrix.arch_label }}.dmg" "entitlements.plist"
+
+      - name: Verify DMG
+        run: |
+          dmg="installer/Shadow-Media-Studio-Setup-${{ matrix.arch_label }}.dmg"
+          hdiutil verify "$dmg"
+          shasum -a 256 "$dmg"
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
