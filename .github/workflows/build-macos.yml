@@ -86,6 +86,7 @@ jobs:
       - name: Build Shadow.app with PyInstaller
         run: |
           python -m PyInstaller --clean Shadow-mac.spec
+          test -f dist/Shadow.app/Contents/Frameworks/vendor/piper/espeak-ng-data/phontab
           codesign --force --deep -s - dist/Shadow.app
 
       - name: Packaged runtime regression

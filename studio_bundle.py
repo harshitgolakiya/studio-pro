@@ -13,6 +13,12 @@ def collect_studio(include_shared_assets=True, *, include_model_data=True):
                     "pyhanko_certvalidator", "jsonschema", "jsonschema_specifications"):
         if importlib.util.find_spec(package) is not None:
             data, native, hidden = collect_all(package)
+            if package == "piper" and sys.platform == "darwin":
+                prefix = Path("piper/espeak-ng-data")
+                target = Path("vendor/piper/espeak-ng-data")
+                data = [(source, str(target / Path(destination).relative_to(prefix))
+                         if Path(destination).is_relative_to(prefix) else destination)
+                        for source, destination in data]
             datas.extend(data)
             binaries.extend(native)
             imports.extend(hidden)
