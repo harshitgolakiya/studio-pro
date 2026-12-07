@@ -15,10 +15,8 @@ def collect_studio(include_shared_assets=True, *, include_model_data=True):
             data, native, hidden = collect_all(package)
             if package == "piper" and sys.platform == "darwin":
                 prefix = Path("piper/espeak-ng-data")
-                target = Path("vendor/piper/espeak-ng-data")
-                data = [(source, str(target / Path(destination).relative_to(prefix))
-                         if Path(destination).is_relative_to(prefix) else destination)
-                        for source, destination in data]
+                data = [(source, destination) for source, destination in data
+                        if not Path(destination).is_relative_to(prefix)]
             datas.extend(data)
             binaries.extend(native)
             imports.extend(hidden)

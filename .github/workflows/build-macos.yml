@@ -86,7 +86,9 @@ jobs:
       - name: Build Shadow.app with PyInstaller
         run: |
           python -m PyInstaller --clean Shadow-mac.spec
-          test -f dist/Shadow.app/Contents/Frameworks/vendor/piper/espeak-ng-data/phontab
+          piper_data="$(python -c 'from piper.phonemize_espeak import ESPEAK_DATA_DIR; print(ESPEAK_DATA_DIR.resolve())')"
+          ditto "$piper_data" dist/Shadow.app/Contents/Resources/piper-espeak-ng-data
+          test -f dist/Shadow.app/Contents/Resources/piper-espeak-ng-data/phontab
           codesign --force --deep -s - dist/Shadow.app
 
       - name: Packaged runtime regression
