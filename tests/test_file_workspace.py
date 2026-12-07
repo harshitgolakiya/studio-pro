@@ -308,7 +308,23 @@ class WorkspaceFlowTests(unittest.TestCase):
         folder = Path(self.tmp.name) / "voice-models"
         workspace = self.app._file_workspace
 
-        def install(_entry, _progress, _cancel):
+        def install(_entry, progress, _cancel, *, download_progress):
+            progress("Checking the Ollama runtime…")
+            self.assertEqual(bar.cget("mode"), "indeterminate")
+            self.assertEqual(bar.winfo_manager(), "grid")
+
+            download_progress("Downloading Ollama runtime", 512 * 1024, 0)
+            self.assertIn("512.0 KB downloaded", status.cget("text"))
+            self.assertEqual(bar.cget("mode"), "indeterminate")
+
+            download_progress("Downloading voice model file", 512 * 1024, 1024 * 1024)
+            self.assertIn("512.0 KB of 1.0 MB · 50%", status.cget("text"))
+            self.assertEqual(bar.cget("mode"), "determinate")
+            self.assertEqual(bar.get(), 0.5)
+            panel.refresh()
+            self.assertEqual(bar.get(), 0.5)
+            self.assertIn("50%", status.cget("text"))
+
             model.manifest.parent.mkdir(parents=True)
             model.manifest.touch()
             return folder
@@ -319,14 +335,25 @@ class WorkspaceFlowTests(unittest.TestCase):
             workspace.nav_buttons["Preferences"].invoke()
             workspace.open(next(tool for tool in workspace.tools if tool.key == "models"))
             studio = workspace.studio_panel
-            _, tile, _, _, status, button = studio.panels["Models"].cards[FEATURE_KEY]
+            panel = studio.panels["Models"]
+            _, tile, _, _, status, button = panel.cards[FEATURE_KEY]
+            bar = panel.download_bars[FEATURE_KEY]
+            self.assertEqual(bar.winfo_manager(), "")
             self.assertEqual(tile.winfo_manager(), "grid")
             self.assertIn("104 MB", status.cget("text"))
             self.assertEqual(button.cget("text"), "Download")
+            def run(work, **_kwargs):
+                studio._busy = True
+                try:
+                    work(lambda _message: None)
+                finally:
+                    studio._busy = False
+
             with patch("model_catalog.install", side_effect=install) as download, \
-                 patch.object(studio, "_run", side_effect=lambda work, **_: work(lambda _message: None)):
+                 patch.object(studio, "_run", side_effect=run):
                 button.invoke()
                 download.assert_called_once()
+            self.assertEqual(bar.winfo_manager(), "")
             self.assertEqual(button.cget("text"), "Remove")
             studio.open_tool("speak")
             self.assertIn(model.voice_label, studio.voice_menu.cget("values"))

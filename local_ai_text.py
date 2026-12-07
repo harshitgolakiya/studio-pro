@@ -160,10 +160,11 @@ def _generate(model, system, text, *, budget, schema=None, cancel_check=None, co
     return text
 
 
-def pull_model(model, progress=None, cancel_check=None, *, port=None):
+def pull_model(model, progress=None, cancel_check=None, *, port=None, download_progress=None):
     _require_local_mode(cancel_check, port=port)
     complete = False
     last_status = None
+    last_transfer = None
     with _request("/api/pull", {"model": model, "stream": True}, cancel_check=cancel_check, timeout=180, port=port) as response:
         for line in response:
             check_cancel(cancel_check)
@@ -171,10 +172,31 @@ def pull_model(model, progress=None, cancel_check=None, *, port=None):
             if item.get("error"):
                 raise OllamaError(f"Could not download {model}. {item['error']}")
             status = item.get("status", "")
-            if item.get("total", 0) and "completed" in item:
-                status = f"Downloading {model} · {item['completed'] * 100 // item['total']}%"
+            total = item.get("total") or 0
+            received = item.get("completed", 0)
+            if total > 0 and (download_progress or "completed" in item):
+                percent = received * 100 // total
+                if download_progress:
+                    # Ollama's byte counts are per blob, not for the entire model.
+                    transfer = (item.get("digest"), total, percent)
+                    if transfer != last_transfer:
+                        download_progress("Downloading voice model file", received, total)
+                        last_transfer = transfer
+                    last_status = None
+                    status = ""
+                else:
+                    status = f"Downloading {model} · {percent}%"
             if progress and status and status != last_status:
-                progress(status)
+                if download_progress:
+                    status_label = {
+                        "pulling manifest": "Checking the voice model manifest…",
+                        "verifying sha256 digest": "Verifying voice model files…",
+                        "writing manifest": "Installing the voice model…",
+                        "success": "Voice model download complete",
+                    }.get(status, status)
+                else:
+                    status_label = status
+                progress(status_label)
                 last_status = status
             if item.get("status") == "success":
                 complete = True

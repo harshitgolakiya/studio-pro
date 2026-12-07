@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 import json
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import textwrap
@@ -335,7 +336,14 @@ def synthesize_speech(text: str, destination: Path, voice_path: Path | None = No
                                       paragraph_pause=paragraph_pause)
                 else:
                     from piper import PiperVoice, SynthesisConfig
-                    voice = PiperVoice.load(voice_path)
+                    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+                        contents = Path(sys.executable).resolve().parents[1]
+                        espeak_data = contents / "Resources" / "piper-espeak-ng-data"
+                        if not (espeak_data / "phontab").is_file():
+                            raise RuntimeError("The packaged Piper pronunciation data is missing.")
+                        voice = PiperVoice.load(voice_path, espeak_data_dir=espeak_data)
+                    else:
+                        voice = PiperVoice.load(voice_path)
                     # Bound each synthesis call so cancellation is checked during long scripts.
                     chunks = speech_plan(text, paragraph_pause=paragraph_pause)
                     with wave.open(str(temporary), "wb") as wav:

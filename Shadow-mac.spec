@@ -18,7 +18,9 @@ from PyInstaller.utils.hooks import collect_submodules
 
 reportlab_barcode_modules = collect_submodules('reportlab.graphics.barcode')
 from studio_bundle import collect_studio
-studio_datas, studio_binaries, studio_imports = collect_studio()
+studio_datas, studio_binaries, studio_imports = collect_studio(
+    include_model_data=os.environ.get("SHADOW_MAC_DOWNLOADABLE_MODELS") != "1",
+)
 
 asset_datas = [
     (path, 'assets')
@@ -164,8 +166,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Shadow',
         'CFBundleDisplayName': 'Shadow Media Studio Pro',
-        'CFBundleShortVersionString': '2.0.0',
-        'CFBundleVersion': '2.0.0',
+        'CFBundleShortVersionString': '2.0.3',
+        'CFBundleVersion': '2.0.3',
         'NSHighResolutionCapable': True,
         'NSHumanReadableCopyright': 'Shadow Media Studio',
     },

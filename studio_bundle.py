@@ -4,7 +4,7 @@ import importlib.util
 import sys
 
 
-def collect_studio(include_shared_assets=True):
+def collect_studio(include_shared_assets=True, *, include_model_data=True):
     from PyInstaller.utils.hooks import collect_all
     datas, binaries, imports = [], [], []
     # Include native engines, voice data, CT2/ONNX DLLs, and PDFium resources.
@@ -13,6 +13,10 @@ def collect_studio(include_shared_assets=True):
                     "pyhanko_certvalidator", "jsonschema", "jsonschema_specifications"):
         if importlib.util.find_spec(package) is not None:
             data, native, hidden = collect_all(package)
+            if package == "piper" and sys.platform == "darwin":
+                prefix = Path("piper/espeak-ng-data")
+                data = [(source, destination) for source, destination in data
+                        if not Path(destination).is_relative_to(prefix)]
             datas.extend(data)
             binaries.extend(native)
             imports.extend(hidden)
@@ -20,8 +24,12 @@ def collect_studio(include_shared_assets=True):
         if not folder.is_dir():
             continue
         for path in folder.rglob("*"):
-            if folder.name == "models" and path.relative_to(folder).parts[0] in {"translation", "ocr", "image-ai", "ollama-speech"}:
-                continue
+            if folder.name == "models":
+                group = path.relative_to(folder).parts[0]
+                if not include_model_data and group != "licenses":
+                    continue
+                if group in {"translation", "ocr", "image-ai", "ollama-speech"}:
+                    continue
             if path.is_file() and ".cache" not in path.parts and "$PLUGINSDIR" not in path.parts and not path.name.startswith((".~lock.", "~$")) and path.suffix.lower() not in {".msi", ".log", ".download", ".lock", ".nsis", ".tmp"}:
                 datas.append((str(path), str(path.parent)))
     if include_shared_assets and sys.platform == "darwin" and Path("vendor/ghostscript/bin/gs").is_file():

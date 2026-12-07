@@ -75,7 +75,7 @@ def _extract(archive: Path, stage: Path, cancel_check) -> None:
 
 
 def install_office(progress=None, cancel_check=None, *, destination: Path | None = None,
-                   archive_file: Path | None = None) -> Path:
+                   archive_file: Path | None = None, download_progress=None) -> Path:
     """Use an existing engine or publish a complete, working local copy."""
     from model_catalog import _download
 
@@ -99,7 +99,8 @@ def install_office(progress=None, cancel_check=None, *, destination: Path | None
         stage = work / "runtime"
         stage.mkdir()
         if archive_file is None:
-            _download(release.url, archive, sha256=release.sha256, label="LibreOffice", progress=progress, cancel_check=cancel_check)
+            _download(release.url, archive, sha256=release.sha256, label="LibreOffice", progress=progress,
+                      cancel_check=cancel_check, download_progress=download_progress)
         else:
             from feature_files import copy_verified
 

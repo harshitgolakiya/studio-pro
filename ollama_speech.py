@@ -12,7 +12,7 @@ from local_ai_text import _json, _request, pull_model
 from natural_speech import DEFAULT_PARAGRAPH_PAUSE, speech_plan, write_speech_pause
 from ollama_runtime import find_runtime, install_runtime, runtime_package, start_runtime, stop_runtime
 from spoken_numbers import expand_english_numbers
-from studio_runtime import StagedOutput, check_cancel, model_directory
+from studio_runtime import StagedOutput, check_cancel, model_directories
 
 
 FEATURE_KEY = "voice-ollama"
@@ -52,8 +52,8 @@ def speech_model() -> SpeechModel | None:
 
 
 def models_folder() -> Path:
-    # A separate cache lets Shadow remove this pack without deleting someone's Ollama models.
-    return model_directory().resolve() / "ollama-speech"
+    # The first root is writable in the installed app; bundled models are read-only.
+    return model_directories()[0].resolve() / "ollama-speech"
 
 
 def download_description(model: SpeechModel) -> str:
@@ -64,9 +64,14 @@ def download_description(model: SpeechModel) -> str:
     return description
 
 
-def _speech_port(progress=None, cancel_check=None, *, allow_download=False) -> int:
-    executable = find_runtime()
+def _speech_port(progress=None, cancel_check=None, *, allow_download=False, download_progress=None) -> int:
+    check_cancel(cancel_check)
     folder = models_folder()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeError(f"Shadow could not create the AI voice folder at {folder}. Check write access to that location.") from exc
+    executable = find_runtime()
     if executable:
         try:
             port = start_runtime(executable, cancel_check, models_directory=folder)
@@ -79,15 +84,21 @@ def _speech_port(progress=None, cancel_check=None, *, allow_download=False) -> i
         stop_runtime(folder)
     if not allow_download:
         raise RuntimeError("Open Preferences → Extra features to download or repair AI Text to Speech.")
-    executable = install_runtime(progress, cancel_check)
+    executable = install_runtime(progress, cancel_check, download_progress=download_progress)
+    if progress:
+        progress("Starting Ollama…")
     return start_runtime(executable, cancel_check, models_directory=folder)
 
 
-def install_speech_model(model: SpeechModel, progress=None, cancel_check=None) -> Path:
+def install_speech_model(model: SpeechModel, progress=None, cancel_check=None, *, download_progress=None) -> Path:
     check_cancel(cancel_check)
-    port = _speech_port(progress, cancel_check, allow_download=True)
+    if progress:
+        progress("Checking the Ollama runtime…")
+    port = _speech_port(progress, cancel_check, allow_download=True, download_progress=download_progress)
     if not model.manifest.is_file():
-        pull_model(model.tag, progress, cancel_check, port=port)
+        if progress:
+            progress("Preparing voice model download…")
+        pull_model(model.tag, progress, cancel_check, port=port, download_progress=download_progress)
     if not model.manifest.is_file():
         raise RuntimeError("Ollama did not finish installing the voice model.")
     return models_folder()
