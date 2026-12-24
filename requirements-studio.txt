@@ -3,9 +3,8 @@
 python-pptx>=1.0.2,<2
 openpyxl>=3.1.5,<4
 pypdfium2>=5.0,<6
-# Keep the speech libraries on this tested set. Windows packages built with
-# ctranslate2 4.9 and onnxruntime 1.32 crashed during the speech check.
-# Upgrade them together and run the packaged smoke test before releasing.
+# Keep the speech libraries on this tested set. Upgrade them together and run
+# the packaged smoke test before releasing.
 faster-whisper==1.2.1
 ctranslate2==4.8.2
 onnxruntime==1.30.0; sys_platform != 'darwin' or platform_machine != 'x86_64'
@@ -13,6 +12,8 @@ onnxruntime==1.30.0; sys_platform != 'darwin' or platform_machine != 'x86_64'
 onnxruntime==1.23.2; sys_platform == 'darwin' and platform_machine == 'x86_64'
 # faster-whisper 1.2 uses PyAV's metadata_errors argument, removed in newer PyAV.
 av==16.1.0
+# piper-tts 1.9 moved its code and espeak data to the piper_tts package, which
+# studio_bundle.py does not collect. Without that data the packaged app exits.
 piper-tts==1.8.0
 sounddevice>=0.5.6,<1
 # OCR, PDF tables and signatures, data tools, archives, translation, speaker labels.
