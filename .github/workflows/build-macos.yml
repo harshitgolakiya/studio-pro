@@ -72,7 +72,7 @@ jobs:
         if: inputs.apple_silicon_only
         timeout-minutes: 10
         run: |
-          for suite in test_ollama_speech test_ollama_runtime test_office_pack test_feature_files test_local_ai_text; do
+          for suite in test_ollama_speech test_ollama_runtime test_office_pack test_feature_files test_local_ai_text test_face_blur_core test_qr_generator test_crash_watch; do
             python -m unittest discover -s tests -p "$suite.py" -v
           done
 
@@ -111,7 +111,7 @@ jobs:
         if: inputs.apple_silicon_only
         run: |
           test "$(lipo -archs dist/Shadow.app/Contents/MacOS/Shadow)" = arm64
-          test "$(plutil -extract CFBundleShortVersionString raw dist/Shadow.app/Contents/Info.plist)" = 2.0.3
+          test "$(plutil -extract CFBundleShortVersionString raw dist/Shadow.app/Contents/Info.plist)" = 2.0.4
           cat > "$RUNNER_TEMP/verify_shadow_download.py" <<'PY'
           from pathlib import Path
           from model_catalog import find_entry, install, is_installed
@@ -127,6 +127,15 @@ jobs:
           profile = find_entry('color-cmyk')
           assert install(profile).resolve().is_relative_to(user_models)
           assert is_installed(profile)
+
+          import cv2
+          import numpy as np
+          from face_blur.core.detector import FaceDetector
+          import face_blur_ui
+          from qr_generator import create_qr_image
+          assert FaceDetector().detect(np.full((480, 640, 3), 255, np.uint8)) == []
+          qr = np.array(create_qr_image('https://example.com', pixel_size=512).convert('L'))
+          assert cv2.QRCodeDetector().detectAndDecode(qr)[0] == 'https://example.com'
           PY
           dist/Shadow.app/Contents/MacOS/Shadow --run-hook-script "$RUNNER_TEMP/verify_shadow_download.py"
           codesign --verify --deep --strict dist/Shadow.app
