@@ -72,7 +72,7 @@ jobs:
         if: inputs.apple_silicon_only
         timeout-minutes: 10
         run: |
-          for suite in test_ollama_speech test_ollama_runtime test_office_pack test_feature_files test_local_ai_text test_face_blur_core test_qr_generator test_crash_watch; do
+          for suite in test_ollama_speech test_ollama_runtime test_office_pack test_feature_files test_local_ai_text test_face_blur_core test_qr_generator test_crash_watch test_video_captions test_contact_sheet; do
             python -m unittest discover -s tests -p "$suite.py" -v
           done
 
@@ -111,7 +111,7 @@ jobs:
         if: inputs.apple_silicon_only
         run: |
           test "$(lipo -archs dist/Shadow.app/Contents/MacOS/Shadow)" = arm64
-          test "$(plutil -extract CFBundleShortVersionString raw dist/Shadow.app/Contents/Info.plist)" = 2.0.4
+          test "$(plutil -extract CFBundleShortVersionString raw dist/Shadow.app/Contents/Info.plist)" = 2.0.5
           cat > "$RUNNER_TEMP/verify_shadow_download.py" <<'PY'
           from pathlib import Path
           from model_catalog import find_entry, install, is_installed
@@ -136,6 +136,24 @@ jobs:
           assert FaceDetector().detect(np.full((480, 640, 3), 255, np.uint8)) == []
           qr = np.array(create_qr_image('https://example.com', pixel_size=512).convert('L'))
           assert cv2.QRCodeDetector().detectAndDecode(qr)[0] == 'https://example.com'
+
+          import subprocess
+          import tempfile
+          from PIL import Image
+          from media_engine import get_ffmpeg_path
+          from studio_actions import run_action
+          with tempfile.TemporaryDirectory() as folder:
+              root = Path(folder)
+              video, photo = root / 'clip.mp4', root / 'photo.png'
+              subprocess.run([get_ffmpeg_path(), '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=2:r=10',
+                              '-pix_fmt', 'yuv420p', str(video)], check=True)
+              video.with_suffix('.srt').write_text('1\n00:00:00,000 --> 00:00:02,000\nHello\n', encoding='utf-8')
+              captioned = run_action('video-captions', [video], root / 'out').outputs[0]
+              frame = subprocess.run([get_ffmpeg_path(), '-v', 'error', '-ss', '1', '-i', str(captioned), '-frames:v', '1',
+                                      '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], check=True, capture_output=True).stdout
+              assert max(frame) > 200, 'The caption is missing from the video'
+              Image.new('RGB', (400, 300), 'red').save(photo)
+              assert run_action('image-contact-sheet', [photo], root / 'out').outputs[0].is_file()
           PY
           dist/Shadow.app/Contents/MacOS/Shadow --run-hook-script "$RUNNER_TEMP/verify_shadow_download.py"
           codesign --verify --deep --strict dist/Shadow.app

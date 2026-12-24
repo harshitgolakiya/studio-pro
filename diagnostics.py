@@ -15,7 +15,7 @@ import zipfile
 
 from settings import get_app_data_dir, load_settings
 
-APP_VERSION = "2.0.4"
+APP_VERSION = "2.0.5"
 
 
 def build_stamp() -> str:

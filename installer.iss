@@ -1,5 +1,5 @@
 #define MyAppName "Shadow Media Studio Pro"
-#define MyAppVersion "2.0.4"
+#define MyAppVersion "2.0.5"
 #define MyAppPublisher "Shadow Media Studio"
 #define MyAppExeName "Shadow.exe"
 #ifndef MyAppSource

@@ -180,8 +180,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Shadow',
         'CFBundleDisplayName': 'Shadow Media Studio Pro',
-        'CFBundleShortVersionString': '2.0.4',
-        'CFBundleVersion': '2.0.4',
+        'CFBundleShortVersionString': '2.0.5',
+        'CFBundleVersion': '2.0.5',
         'NSHighResolutionCapable': True,
         'NSHumanReadableCopyright': 'Shadow Media Studio',
     },
