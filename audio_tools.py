@@ -47,7 +47,7 @@ def _source_sample_rate(source: Path, cancel_check: Callable[[], bool] | None) -
 def process_audio(source: Path, destination: Path, fmt: str = "WAV", normalize: bool = True,
                   denoise: bool = False, start: float = 0, duration: float | None = None,
                   overwrite: bool = False, cancel_check: Callable[[], bool] | None = None,
-                  isolate_voice: bool = False) -> Path:
+                  isolate_voice: bool = False, *, deess: bool = False) -> Path:
     """``isolate_voice`` keeps speech and suppresses everything else with a neural
     filter; ``denoise`` only reduces steady hum and hiss."""
     if not source.is_file():
@@ -90,6 +90,8 @@ def process_audio(source: Path, destination: Path, fmt: str = "WAV", normalize: 
                 filters.append(f"aresample=48000,asetnsamples=n=480:p=1,arnndn=m={_filter_path(voice_isolation_model())}")
             if denoise:
                 filters.extend(["highpass=f=65", "afftdn=nr=12:nf=-32:gs=5"])
+            if deess:
+                filters.append("deesser=i=0.32:m=0.5:f=0.5")
             if normalize:
                 # Measure first. Digital silence has no finite integrated
                 # loudness; applying dynamic gain to it can create NaNs.

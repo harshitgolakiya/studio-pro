@@ -309,7 +309,7 @@ def run_background_removal(sources, output_dir: Path, *, quality="Auto", clean_e
 
 
 def _restore_tiles(image: Image.Image, scale: int, infer, *, tile_size: int = 160,
-                   cancel_check=None, progress=None) -> Image.Image:
+                   strength: float = 1.0, cancel_check=None, progress=None) -> Image.Image:
     import numpy as np
 
     width, height = image.size
@@ -337,6 +337,9 @@ def _restore_tiles(image: Image.Image, scale: int, infer, *, tile_size: int = 16
                 tile_image = tile_image.crop(core)
             else:
                 tile_image = tile_image.resize(((right - x) * scale, (bottom - y) * scale), Image.Resampling.LANCZOS, box=core)
+            if strength < 1.0:
+                source_tile = image.resize(tile_image.size, Image.Resampling.LANCZOS, box=(x, y, right, bottom))
+                tile_image = Image.blend(source_tile, tile_image, strength)
             output.paste(tile_image, (x * scale, y * scale))
     return output
 
@@ -367,6 +370,8 @@ def run_image_restoration(sources, output_dir: Path, options: dict, *, cancel_ch
     if not model.is_file():
         raise RuntimeError("Download AI Restore under Preferences → Extra features → AI image tools.")
     scale = int(options["scale"][0])
+    strength = options.get("strength", "Full")
+    ai_weight = 0.35 if strength == "Natural" else 1.0
     sizes = {}
     for source in dict.fromkeys(sources):
         check_cancel(cancel_check)
@@ -407,7 +412,7 @@ def run_image_restoration(sources, output_dir: Path, options: dict, *, cancel_ch
             if progress:
                 progress(f"Restoring {source.name} · tile {number} of {total}…")
 
-        restored = _restore_tiles(rgb, scale, infer, cancel_check=cancel_check, progress=report_tile)
+        restored = _restore_tiles(rgb, scale, infer, strength=ai_weight, cancel_check=cancel_check, progress=report_tile)
         if alpha is not None:
             restored.putalpha(alpha.resize(size, Image.Resampling.LANCZOS) if alpha.size != size else alpha)
         destination = output_dir / f"{source.stem}-restored-{size[0]}x{size[1]}.png"
@@ -416,4 +421,5 @@ def run_image_restoration(sources, output_dir: Path, options: dict, *, cancel_ch
             check_cancel(cancel_check)
         outputs.append(stage.output)
         items.append({"input": str(source), "output": str(stage.output), "dimensions": f"{size[0]} × {size[1]}"})
-    return StudioResult(outputs, {"model": "Real-ESRGAN General x4v3", "runtime_providers": session.get_providers(), "items": items})
+    return StudioResult(outputs, {"model": "Real-ESRGAN General x4v3", "strength": strength,
+                                  "runtime_providers": session.get_providers(), "items": items})

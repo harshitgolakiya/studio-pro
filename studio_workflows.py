@@ -36,6 +36,7 @@ WORKFLOWS = {
     "image-object": ("Images", "Remove objects", [F("mask", "Mask image (white = remove)", "", "file")]),
     "image-restore": ("Images", "AI Restore", [
         F("scale", "Output scale", "2×", choices=("1×", "2×", "3×", "4×")),
+        F("strength", "Restoration strength", "Natural", choices=("Natural", "Full")),
         F("backend", "Processing", "Auto", choices=("Auto", "CPU")),
     ]),
     "pdf-protect": ("PDF", "Protect PDF", [F("open_password", "Open password", "", "password"), F("owner_password", "Owner password", "", "password"), PASSWORD, F("allow_printing", "Allow printing", True, "bool"), F("allow_copying", "Allow copying", False, "bool"), F("allow_editing", "Allow editing", False, "bool")]),

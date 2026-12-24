@@ -136,7 +136,6 @@ class WorkspaceFlowTests(unittest.TestCase):
         self.assertEqual(workspace.section, 'Documents & PDF')
 
     def test_categories_and_search_keep_all_tools_accessible(self):
-        from model_catalog import IMAGE_MODELS, image_model_path
         from translation_engine import installed_pairs
         from workspace_ui import SECTIONS
         workspace = self.app._file_workspace
@@ -146,9 +145,7 @@ class WorkspaceFlowTests(unittest.TestCase):
         for section in SECTIONS:
             workspace._show_section(section)
             discovered.update(workspace.visible_tools)
-        unavailable = {key for key in IMAGE_MODELS if not image_model_path(key).is_file()}
-        if not installed_pairs():
-            unavailable.update({'text-translate', 'subtitle-translate'})
+        unavailable = set() if installed_pairs() else {'text-translate', 'subtitle-translate'}
         self.assertEqual(discovered, {t.key for t in workspace.tools} - unavailable)
         workspace._show_section('Video')
         self.assertIn('subtitle-edit', workspace.visible_tools)
@@ -358,32 +355,49 @@ class WorkspaceFlowTests(unittest.TestCase):
             studio.open_tool("speak")
             self.assertIn(model.voice_label, studio.voice_menu.cget("values"))
 
-    def test_ai_image_tools_appear_when_their_models_are_installed(self):
+    def test_ai_image_tools_guide_fresh_install_to_the_right_model(self):
         from model_catalog import IMAGE_MODELS
 
         workspace = self.app._file_workspace
         models = Path(self.tmp.name) / 'models'
         with patch.dict(os.environ, {'SHADOW_MODEL_DIR': str(models)}):
             workspace.nav_buttons['Images'].invoke()
-            self.assertNotIn('image-restore', workspace.visible_tools)
-            workspace.nav_buttons['Preferences'].invoke()
-            pack = models / 'image-ai' / IMAGE_MODELS['image-restore']
-            pack.parent.mkdir(parents=True)
+            self.assertTrue({'image-restore', 'image-background', 'image-object'} <= set(workspace.visible_tools))
+            _, restore, _, requirement = workspace._tool_rows['image-restore']
+            self.assertIn('Model download required', requirement.cget('text'))
+
+            def download_model(_url, destination, **_kwargs):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(b'model')
+
+            with patch('model_catalog._download', side_effect=download_model) as download:
+                restore.invoke()
+                download.assert_not_called()
+                studio = workspace.studio_panel
+                panel = studio.panels['Models']
+                self.assertEqual(studio.tabs.get(), 'Models')
+                self.assertEqual(panel.visible_keys, {'image-restore'})
+                panel.show_all.invoke()
+                self.assertIn('image-background', panel.visible_keys)
+                panel.show('image-restore')
+                with patch.object(studio, '_run', side_effect=lambda work, **_: work(lambda _message: None)):
+                    panel.cards['image-restore'][-1].invoke()
+                download.assert_called_once()
+            workspace.back_from_tool()
+            self.assertEqual(requirement.winfo_manager(), '')
+            restore.invoke()
+            workflow = studio.panels['Advanced workflows']
+            self.assertEqual(workflow.action.get(), 'AI Restore')
+            self.assertEqual(workflow.variables['scale'].get(), '2×')
+
+            pack = models / 'image-ai' / IMAGE_MODELS['image-background-quality']
             pack.touch()
             workspace.nav_buttons['Images'].invoke()
-            self.assertIn('image-restore', workspace.visible_tools)
-            self.assertNotIn('image-background', workspace.visible_tools)
-            workspace.open(next(tool for tool in workspace.tools if tool.key == 'image-restore'))
-            panel = workspace.studio_panel.panels['Advanced workflows']
-            self.assertEqual(panel.action.get(), 'AI Restore')
-            self.assertEqual(panel.variables['scale'].get(), '2×')
-
-            (pack.parent / IMAGE_MODELS['image-background-quality']).touch()
-            workspace.nav_buttons['Images'].invoke()
-            self.assertIn('image-background', workspace.visible_tools)
-            workspace.open(next(tool for tool in workspace.tools if tool.key == 'image-background'))
-            self.assertEqual(panel.action.get(), 'Remove background')
-            self.assertEqual(panel.variables['quality'].get(), 'Auto')
+            _, cutout, _, cutout_requirement = workspace._tool_rows['image-background']
+            self.assertEqual(cutout_requirement.winfo_manager(), '')
+            cutout.invoke()
+            self.assertEqual(workflow.action.get(), 'Remove background')
+            self.assertEqual(workflow.variables['quality'].get(), 'Auto')
 
     def test_extra_features_file_buttons_use_the_selected_feature_and_file(self):
         workspace = self.app._file_workspace

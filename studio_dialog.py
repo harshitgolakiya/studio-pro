@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+from design_system import ACCENT_TEXT_DARK, ACCENT_TEXT_LIGHT
 from doc_converter import SUPPORTED_DOCUMENT_EXTENSIONS, to_plain_text
 from audio_tools import ENCODERS, process_audio
 from cloud_speech import CLOUD_VOICES, DELIVERY_STYLES, synthesize_cloud_speech
@@ -89,6 +90,7 @@ class StudioToolsPanel(ctk.CTkFrame):
         self.cloud_delivery = tk.StringVar(
             master=self, value=delivery if isinstance(delivery, str) and delivery in DELIVERY_STYLES else "Natural",
         )
+        self.ollama_deess = tk.BooleanVar(master=self, value=preferences.get("soften_sounds") is True)
         self.ollama_english_numbers = tk.BooleanVar(master=self, value=preferences.get("english_numbers") is True)
         pause = preferences.get("paragraph_pause")
         self.paragraph_pause = tk.StringVar(
@@ -151,7 +153,7 @@ class StudioToolsPanel(ctk.CTkFrame):
                 widget.grid()
         self.open_output.configure(text="Feature folder" if name == "Models" else "Open output")
 
-    def open_tool(self, key, paths=(), *, title=None):
+    def open_tool(self, key, paths=(), *, title=None, feature_key=None):
         if self._busy:
             self.status.set("Wait for the current operation to finish.")
             return False
@@ -203,7 +205,7 @@ class StudioToolsPanel(ctk.CTkFrame):
             page = {"models": "Models", "projects": "Projects", "reviews":"Reviews", "integrations": "Integrations", "engines": "Engines"}[key]
             self.show_page(page)
             if key == "models":
-                self.panels[page].show()
+                self.panels[page].show(feature_key)
             if key == "engines":
                 self._refresh_engines()
             if key == "projects" and paths:
@@ -450,6 +452,11 @@ class StudioToolsPanel(ctk.CTkFrame):
             variable=self.ollama_english_numbers, command=self._save_speech_preferences,
         )
         self.ollama_number_option.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.ollama_deess_option = ctk.CTkCheckBox(
+            self.local_voice_controls, text="Soften sharp S sounds",
+            variable=self.ollama_deess, command=self._save_speech_preferences,
+        )
+        self.ollama_deess_option.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         voice_actions = ctk.CTkFrame(voices, fg_color="transparent")
         voice_actions.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
         self.enable_ai_speech = self._button(voice_actions, "Enable AI Text to Speech", self._enable_ai_voice, width=172)
@@ -479,14 +486,41 @@ class StudioToolsPanel(ctk.CTkFrame):
         self.play_audio.grid(row=0, column=1, padx=(0, 6))
         self.stop_audio = ctk.CTkButton(playback, text="Stop", width=65, state="disabled", command=self._stop_audio)
         self.stop_audio.grid(row=0, column=2)
-        self.playback_timeline = ctk.CTkSlider(playback, from_=0, to=1, state="disabled", command=self._move_timeline)
+        self.timeline_focus = ctk.CTkFrame(
+            playback, fg_color="transparent", border_color=(ACCENT_TEXT_LIGHT, ACCENT_TEXT_DARK),
+        )
+        self.timeline_focus.grid(row=1, column=0, sticky="ew", pady=(4, 0), padx=(0, 8))
+        # Bind the native frame; CTk widget bindings are forwarded to their internal canvas.
+        tk.Frame.configure(self.timeline_focus, takefocus=False)
+        tk.Misc.bind(self.timeline_focus, "<FocusIn>", lambda _event: self.timeline_focus.configure(border_width=2))
+        tk.Misc.bind(self.timeline_focus, "<FocusOut>", lambda _event: self.timeline_focus.configure(border_width=0))
+        tk.Misc.bind(self.timeline_focus, "<Left>", lambda _event: self._seek_timeline_by(-5))
+        tk.Misc.bind(self.timeline_focus, "<Right>", lambda _event: self._seek_timeline_by(5))
+
+        self.playback_timeline = ctk.CTkSlider(self.timeline_focus, from_=0, to=1, state="disabled",
+                                               command=self._move_timeline)
         self.playback_timeline.set(0)
-        self.playback_timeline.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.playback_timeline.pack(fill="x", padx=4, pady=3)
+        self.playback_timeline.bind("<Button-1>", self._focus_timeline, add="+")
+        self.script.bind("<Tab>", self._focus_timeline, add="+")
         self.playback_timeline.bind("<ButtonRelease-1>", self._commit_timeline, add="+")
         self.playback_time = ctk.CTkLabel(playback, text="00:00 / 00:00", anchor="e")
         self.playback_time.grid(row=1, column=1, columnspan=2, sticky="e", pady=(6, 0))
         self.audio_preview_status = self.status
         self._refresh_voices()
+
+    def _focus_timeline(self, event):
+        if self._audio_duration and not (event.keysym == "Tab" and event.state & 1):
+            self.timeline_focus.focus_set()
+            return "break" if event.keysym == "Tab" else None
+
+    def _seek_timeline_by(self, seconds):
+        if self._audio_duration:
+            position = min(self._audio_duration, max(0, self._playback_seconds + seconds))
+            if position != self._playback_seconds:
+                self._move_timeline(position)
+                self._commit_timeline()
+        return "break"
 
     def _show_playback_position(self, seconds):
         self._playback_seconds = min(self._audio_duration, max(0.0, seconds))
@@ -520,6 +554,7 @@ class StudioToolsPanel(ctk.CTkFrame):
         self._preview_output = source
         self._audio_duration = duration
         self.playback_timeline.configure(to=duration or 1, state="normal" if duration else "disabled")
+        tk.Frame.configure(self.timeline_focus, takefocus=bool(duration))
         self._show_playback_position(0)
         if not self._playback_active:
             self.play_audio.configure(text="Play", state="normal")
@@ -661,6 +696,7 @@ class StudioToolsPanel(ctk.CTkFrame):
             "speed": self.speed.get(),
             "delivery": self.cloud_delivery.get(),
             "english_numbers": self.ollama_english_numbers.get(),
+            "soften_sounds": self.ollama_deess.get(),
             "paragraph_pause": self.paragraph_pause.get(),
             "export_format": self.voice_export_format.get(),
         })
@@ -680,8 +716,10 @@ class StudioToolsPanel(ctk.CTkFrame):
         self._ollama_voice = model if model and choice == model.voice_label else None
         if self._ollama_voice:
             self.ollama_number_option.grid()
+            self.ollama_deess_option.grid()
         else:
             self.ollama_number_option.grid_remove()
+            self.ollama_deess_option.grid_remove()
         ready = model or (not speech_model() and any(path.name.endswith(".voice.json") for path in self._voices.values()))
         self.enable_ai_speech.configure(text="Select AI voice" if ready else "Enable AI Text to Speech")
         if self._cloud_voice:
@@ -724,8 +762,10 @@ class StudioToolsPanel(ctk.CTkFrame):
         model = self._ollama_voice
         if model:
             english_numbers = self.ollama_english_numbers.get()
+            deess = self.ollama_deess.get()
             return lambda output, progress, overwrite=False: synthesize_ollama_speech(
                 text, output, model, english_numbers=english_numbers, paragraph_pause=paragraph_pause, overwrite=overwrite,
+                deess=deess,
                 cancel_check=self._cancel.is_set, progress=progress)
         cloud_voice = self._cloud_voice
         if not cloud_voice:

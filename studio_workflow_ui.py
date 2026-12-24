@@ -77,7 +77,7 @@ class WorkflowPanel:
             self.compare_button.pack(side="left")
         notes = {
             "image-background": "Auto uses BiRefNet when installed. Clean edge colors reduces background tint around soft edges. Use Compare first result to check the cutout on light and dark backgrounds.",
-            "image-restore": "Use 1× to restore at the original size. Larger scales also enlarge the image. The model estimates detail and saves a separate PNG.",
+            "image-restore": "Natural blends the AI result with the source image to soften changes to texture and lettering. Full uses the model output as-is. Use 1× to keep the original size.",
             "ai-clean-text": "Clean up TXT, Markdown, SRT, or VTT files. Subtitle timings and speaker labels are carried into the new file. First-time setup is available in Local AI.",
             "ai-summarize-text": "Pick key passages from a TXT, Markdown, SRT, or VTT file and save them as a Markdown summary. Subtitle excerpts include their source timestamps.",
             "pdf-redact": "Redacted pages are flattened. Regions use PDF points from the top-left: [page,left,top,right,bottom].",
@@ -243,10 +243,20 @@ class ModelsPanel:
         self.wrap_width = 0
         self.visible_keys = set()
         self.sizes = {}
+        self.feature_key = None
 
-    def show(self):
+    def show(self, feature_key=None):
         if not self.cards:
             self.build()
+        if self.feature_key and not feature_key:
+            self.removable_only.set(False)
+        self.feature_key = feature_key
+        if feature_key:
+            self.removable_filter.pack_forget()
+            self.show_all.pack(anchor="w")
+        else:
+            self.show_all.pack_forget()
+            self.removable_filter.pack(anchor="w")
         self.refresh()
 
     def build(self):
@@ -265,9 +275,12 @@ class ModelsPanel:
                        width=110).pack(side="right", padx=(0, 8))
         ctk.CTkLabel(self.parent, text="Download the models you need. They run offline once installed.",
                      text_color=MUTED, anchor="w").pack(fill="x", padx=14, pady=(0, 8))
-        self.removable_only = tk.BooleanVar(master=self.parent, value=False)
-        ctk.CTkCheckBox(self.parent, text="Show only removable features", variable=self.removable_only,
-                        command=self.refresh).pack(anchor="w", padx=14, pady=(0, 4))
+        filter_row = ctk.CTkFrame(self.parent, fg_color="transparent")
+        filter_row.pack(fill="x", padx=14, pady=(0, 4))
+        self.removable_only = tk.BooleanVar(master=filter_row, value=False)
+        self.removable_filter = ctk.CTkCheckBox(filter_row, text="Show only removable features",
+                                               variable=self.removable_only, command=self.refresh)
+        self.show_all = dialog._button(filter_row, "Show all extra features", self.show, width=154)
         scroll = ctk.CTkScrollableFrame(self.parent, fg_color="transparent", corner_radius=0)
         scroll.pack(fill="both", expand=True, padx=(10, 4), pady=(0, 4))
         self.empty = ctk.CTkLabel(scroll, text="No removable features installed.")
@@ -398,7 +411,10 @@ class ModelsPanel:
         removable = format_file_size(sum(self.sizes.values()))
         included = format_file_size(included_bytes)
         self.storage_summary.configure(text=f"Removable features · {removable}\nIncluded features · {included}")
-        visible = set(self.sizes if self.removable_only.get() else self.cards)
+        if self.feature_key:
+            visible = {self.feature_key}
+        else:
+            visible = set(self.sizes if self.removable_only.get() else self.cards)
         if self.download_status is not None:
             visible.add(self.active_key)
         if visible != self.visible_keys:

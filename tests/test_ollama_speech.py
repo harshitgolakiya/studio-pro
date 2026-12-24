@@ -143,6 +143,26 @@ class OllamaSpeechTests(unittest.TestCase):
             ollama_speech.synthesize_ollama_speech(narration, output, model, english_numbers=True, overwrite=True)
             self.assertEqual(sections[-1], "The budget is one thousand two hundred fifty dollars and growth is three point five percent.")
             previous = output.read_bytes()
+            def soften(source, destination, fmt, **options):
+                self.assertEqual(fmt, "WAV")
+                self.assertEqual(options, {"normalize": False, "cancel_check": None, "deess": True})
+                with wave.open(str(source), "rb") as audio:
+                    self.assertEqual(audio.readframes(1), b"\x01\x00")
+                with wave.open(str(destination), "wb") as audio:
+                    audio.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                    audio.writeframes(b"\x02\x00")
+                return destination
+
+            with patch("audio_tools.process_audio", side_effect=soften) as process:
+                ollama_speech.synthesize_ollama_speech("Softened.", output, model, overwrite=True, deess=True)
+                with wave.open(str(output), "rb") as audio:
+                    self.assertEqual(audio.readframes(1), b"\x02\x00")
+                previous = output.read_bytes()
+                process.side_effect = RuntimeError("filter failed")
+                with self.assertRaisesRegex(RuntimeError, "filter failed"):
+                    ollama_speech.synthesize_ollama_speech("Replacement.", output, model, overwrite=True, deess=True)
+                self.assertEqual(output.read_bytes(), previous)
+
             request.side_effect = RuntimeError("interrupted stream")
             with self.assertRaisesRegex(RuntimeError, "interrupted stream"):
                 ollama_speech.synthesize_ollama_speech("Replacement.", output, model, overwrite=True)

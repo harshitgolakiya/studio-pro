@@ -11,13 +11,13 @@
 
 - **Preview voice** reads the highlighted passage, or the opening of the script when nothing is selected.
 - The pronunciation dictionary applies case-sensitive whole-term replacements to previews and exports. Ollama also has an opt-in English pronunciation mode for dollar amounts and percentages.
+- Ollama voices offer **Soften sharp S sounds** for preview and export. The checkbox is off by default and remembers your choice.
 - Offline voices support paragraph pause presets. Text to Audio remembers the selected voice, speed, cloud delivery, paragraph pause, English number option, and export format.
 - **Save script** writes the editable script as UTF-8 plain text. **Load script** reopens it or extracts text from a supported document.
-- Audio exports support WAV and MP3. Both play in Shadow and support timeline seeking, pause, resume, and stop.
+- Audio exports support WAV and MP3. Both play in Shadow and support timeline seeking, pause, resume, and stop. Tab to the timeline or click it, then use Left and Right to seek by five seconds.
+- **Images → AI Restore** defaults to **Natural**, which blends the model output with a Lanczos resize of the source. Choose **Full** for the original Real-ESRGAN output.
 
 ## Continue from here
-
-Add keyboard access for the playback timeline next. Give the timeline a visible focus state and support arrow-key seeking. Keep Space available for typing when the script editor has focus. Use the same player actions for keyboard and mouse input.
 
 The navigation and playback controls are in `studio_dialog.py`. Decoding, seeking, and audio output are in `audio_preview.py`. The speech engines share pacing code in `natural_speech.py`. Pronunciation and number handling are in `speech_pronunciation.py` and `spoken_numbers.py`.
 
@@ -34,3 +34,5 @@ python -m unittest discover -s tests -p test_settings_reliability.py
 ```
 
 Windows was used for live Kokoro, Piper, and Ollama narration checks. WAV and MP3 seeking were verified with real encoded audio through the playback decoder. Run a live Phonon generation and playback check on Apple Silicon. ElevenLabs connection and generation have been tested with simulated API responses.
+
+Windows CPU export checks ran with the downloaded U²-Netp, BiRefNet, Real-ESRGAN, and LaMa models. Natural restoration was closer to the original than Full on two 4× photo samples. On the cat sample, Lanczos had the lowest pixel error. Continue quality review with the design team's own photos and graphics.

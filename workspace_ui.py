@@ -377,25 +377,27 @@ class FileWorkspace:
             self.expanded = False
             self.render_tools()
 
-    def candidates(self, translation_ready, image_packs):
-        from model_catalog import IMAGE_MODELS
+    def candidates(self, translation_ready):
         paths = self.selected_inputs()
         return [tool for tool in self.tools
                 if (translation_ready or tool.key not in {'text-translate', 'subtitle-translate'})
-                and (tool.key not in IMAGE_MODELS or tool.key in image_packs)
                 and (self.mode == 'library' or tool.inputs(paths))]
 
-    def render_tools(self):
+    def _missing_image_models(self):
         from model_catalog import IMAGE_MODELS, image_model_path
+
+        missing = {key for key in IMAGE_MODELS if not image_model_path(key).is_file()}
+        if 'image-background-quality' not in missing:
+            missing.discard('image-background')
+        return frozenset(missing)
+
+    def render_tools(self):
         from translation_engine import installed_pairs
 
         self._sync_navigation()
         translation_ready = bool(installed_pairs())
-        installed_image_packs = {key for key in IMAGE_MODELS if image_model_path(key).is_file()}
-        if 'image-background-quality' in installed_image_packs:
-            installed_image_packs.add('image-background')
-        image_packs = frozenset(installed_image_packs)
-        signature = (self.mode, self.section, self.query.get().strip().casefold(), self.expanded, tuple(self.selected_inputs()), tuple(self.favorites), self.role.get(), translation_ready, image_packs)
+        missing_image_models = self._missing_image_models()
+        signature = (self.mode, self.section, self.query.get().strip().casefold(), self.expanded, tuple(self.selected_inputs()), tuple(self.favorites), self.role.get(), translation_ready, missing_image_models)
         if signature == self._render_signature:return
         self._render_signature = signature
         self._layout_items = []
@@ -435,7 +437,7 @@ class FileWorkspace:
                 featured = ROLE_TOOLS[self.role.get()]
                 self.title.configure(text=self.role.get())
                 self.summary.configure(text='Shortcuts for your team. Every tool stays available in the collections.')
-            available_keys = {tool.key for tool in self.candidates(translation_ready, image_packs)}
+            available_keys = {tool.key for tool in self.candidates(translation_ready)}
             featured = [key for key in featured if key in available_keys]
             if self.favorites and self.role.get() == 'All teams':self.summary.configure(text='Your favorites first. Browse a collection in the sidebar for more tools.')
             for index, key in enumerate(featured):
@@ -458,7 +460,7 @@ class FileWorkspace:
             self.library_back.grid()
             self.title.configure(text='Search results' if query else self.section or 'Tools')
             self.summary.configure(text='Your shortcuts, across every collection. Click a star to remove a favorite.' if self.section == 'Favorites' else '')
-        matches = search_tools([t for t in self.candidates(translation_ready, image_packs) if (t.key in self.favorites if self.section == 'Favorites' else query or self.section is None or in_section(t, self.section))], query)
+        matches = search_tools([t for t in self.candidates(translation_ready) if (t.key in self.favorites if self.section == 'Favorites' else query or self.section is None or in_section(t, self.section))], query)
         if self.mode != 'library' and not query:
             priority = {'transcribe': 1, 'pdf-merge': 1, 'data-convert': 1, 'subtitle-edit': 1, 'archive-extract': 1,
                         'ocr': 2, 'audio': 2, 'trim': 2, 'speak': 3, 'preview': 4}
@@ -507,8 +509,11 @@ class FileWorkspace:
                 state = 'disabled' if disabled else 'normal'
                 if button.cget('state') != state:button.configure(state=state)
                 hint = 'Select one file above' if disabled else f'Applies to {len(inputs)} selected file(s)' if self.mode != 'library' and len(inputs) < len(self.selected_inputs()) else ''
+                if tool.key in missing_image_models and not disabled:
+                    hint = 'Model download required. Open to set up.'
                 if hint:
-                    hint_label.configure(text=hint);hint_label.pack(fill='x',padx=12)
+                    hint_label.configure(text=hint)
+                    hint_label.pack(fill='x', padx=12)
                 self._layout_items.append(('tool',card))
         if self.mode != 'library' and not query:
             if not hasattr(self, '_extras'):
@@ -613,12 +618,13 @@ class FileWorkspace:
             self.app._clear_all()
             self.app._ingest_image_paths([Path(name) for name in names])
 
-    def show_studio_tool(self, tool, paths):
+    def show_studio_tool(self, tool, paths, *, feature_key=None):
         from studio_dialog import StudioToolsPanel
 
         if self.studio_panel is None or not self.studio_panel.winfo_exists():
             self.studio_panel = StudioToolsPanel(self.app, back=self.back_from_tool)
-        if self.studio_panel.open_tool(tool.key, paths, title=TOOL_LABELS.get(tool.key, tool.title)):
+        if self.studio_panel.open_tool(tool.key, paths, title=TOOL_LABELS.get(tool.key, tool.title),
+                                       feature_key=feature_key):
             self.studio_tool = tool
         if self.mode != 'tool':
             position = self.app._content_shell._parent_canvas.yview()[0]
@@ -629,6 +635,8 @@ class FileWorkspace:
     def back_from_tool(self):
         self.mode, position = self._studio_return
         self.refresh()
+        if self.mode in {'library', 'files'}:
+            self.render_tools()
         self.app.update_idletasks()
         self.app._content_shell._parent_canvas.yview_moveto(position)
 
@@ -675,7 +683,11 @@ class FileWorkspace:
                 app.table.selection_set(app.row_ids[paths[0]])
             local[tool.key]()
             return
-        self.show_studio_tool(tool, paths)
+        if tool.key in self._missing_image_models():
+            models_tool = next(item for item in self.tools if item.key == 'models')
+            self.show_studio_tool(models_tool, [], feature_key=tool.key)
+        else:
+            self.show_studio_tool(tool, paths)
 
 
 def install_workspace(app, parent, queue, header, output, footer, header_right):

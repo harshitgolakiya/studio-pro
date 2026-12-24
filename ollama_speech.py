@@ -115,7 +115,7 @@ def remove_speech_model(model: SpeechModel) -> None:
 
 def synthesize_ollama_speech(text, destination, model, *, english_numbers=False,
                             paragraph_pause=DEFAULT_PARAGRAPH_PAUSE, overwrite=False,
-                            cancel_check=None, progress=None):
+                            cancel_check=None, progress=None, deess=False):
     if english_numbers:
         text = expand_english_numbers(text)
     plan = speech_plan(text, limit=1500, paragraph_pause=paragraph_pause)
@@ -124,28 +124,37 @@ def synthesize_ollama_speech(text, destination, model, *, english_numbers=False,
     if not model.manifest.is_file():
         raise RuntimeError("Download the AI voice from Preferences → Extra features.")
     port = _speech_port(progress, cancel_check)
-    with StagedOutput(destination, overwrite=overwrite) as stage, wave.open(str(stage.path), "wb") as wav:
-        wav.setparams((1, 2, _SAMPLE_RATE, 0, "NONE", "not compressed"))
-        for index, (chunk, pause) in enumerate(plan, start=1):
+    with StagedOutput(destination, overwrite=overwrite) as stage:
+        pcm_path = stage.path.with_name("raw-voice.wav") if deess else stage.path
+        with wave.open(str(pcm_path), "wb") as wav:
+            wav.setparams((1, 2, _SAMPLE_RATE, 0, "NONE", "not compressed"))
+            for index, (chunk, pause) in enumerate(plan, start=1):
+                check_cancel(cancel_check)
+                if progress:
+                    progress(f"Generating AI speech {index}/{len(plan)}…")
+                write_speech_pause(wav, pause, 1.0)
+                request = {"model": model.tag, "input": chunk, "response_format": "pcm"}
+                with _request("/v1/audio/speech", request, cancel_check=cancel_check, timeout=180, port=port) as response:
+                    media_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
+                    if media_type not in {"audio/pcm", "audio/l16", "application/octet-stream"}:
+                        raise RuntimeError("Ollama returned an unexpected audio format.")
+                    pending = b""
+                    written = 0
+                    while block := response.read(64 * 1024):
+                        check_cancel(cancel_check)
+                        pcm = pending + block
+                        boundary = len(pcm) // 2 * 2
+                        wav.writeframesraw(pcm[:boundary])
+                        pending = pcm[boundary:]
+                        written += boundary
+                    if pending or not written:
+                        raise RuntimeError("Ollama returned incomplete audio.")
             check_cancel(cancel_check)
+        if deess:
+            from audio_tools import process_audio
+
             if progress:
-                progress(f"Generating AI speech {index}/{len(plan)}…")
-            write_speech_pause(wav, pause, 1.0)
-            request = {"model": model.tag, "input": chunk, "response_format": "pcm"}
-            with _request("/v1/audio/speech", request, cancel_check=cancel_check, timeout=180, port=port) as response:
-                media_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
-                if media_type not in {"audio/pcm", "audio/l16", "application/octet-stream"}:
-                    raise RuntimeError("Ollama returned an unexpected audio format.")
-                pending = b""
-                written = 0
-                while block := response.read(64 * 1024):
-                    check_cancel(cancel_check)
-                    pcm = pending + block
-                    boundary = len(pcm) // 2 * 2
-                    wav.writeframesraw(pcm[:boundary])
-                    pending = pcm[boundary:]
-                    written += boundary
-                if pending or not written:
-                    raise RuntimeError("Ollama returned incomplete audio.")
-        check_cancel(cancel_check)
+                progress("Softening sharp S sounds…")
+            process_audio(pcm_path, stage.path, "WAV", normalize=False,
+                          cancel_check=cancel_check, deess=True)
     return stage.output

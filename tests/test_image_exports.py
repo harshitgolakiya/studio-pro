@@ -48,6 +48,22 @@ class ImageExportTests(unittest.TestCase):
         output = _restore_tiles(image, 4, nearest_x4, tile_size=37)
         self.assertTrue(np.array_equal(np.asarray(output), np.repeat(np.repeat(rgb, 4, axis=0), 4, axis=1)))
 
+    def test_natural_restoration_blends_across_tile_boundaries(self):
+        import numpy as np
+        from image_exports import _restore_tiles
+
+        rgb = np.random.default_rng(3).integers(0, 256, (59, 101, 3), dtype=np.uint8)
+        image = Image.fromarray(rgb)
+
+        def black_x4(pixels):
+            _, _, height, width = pixels.shape
+            return np.zeros((1, 3, height * 4, width * 4), dtype=np.float32)
+
+        output = _restore_tiles(image, 3, black_x4, tile_size=37, strength=0.35)
+        baseline = image.resize(output.size, Image.Resampling.LANCZOS)
+        expected = Image.blend(baseline, Image.new("RGB", output.size), 0.35)
+        self.assertEqual(output.tobytes(), expected.tobytes())
+
     def test_native_comparison_shows_unscaled_pixels_from_output(self):
         from preview_modal import ImagePreviewDialog
 

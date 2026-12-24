@@ -159,10 +159,14 @@ class SpeechUiTests(unittest.TestCase):
                 self.assertEqual(dialog.script.get("1.0", "end-1c"), "Keep this script.")
                 self.assertFalse(dialog.ollama_english_numbers.get())
                 self.assertEqual(dialog.ollama_number_option.winfo_manager(), "grid")
+                self.assertFalse(dialog.ollama_deess.get())
+                self.assertEqual(dialog.ollama_deess_option.winfo_manager(), "grid")
+                dialog.ollama_deess_option.select()
                 dialog.ollama_number_option.select()
                 with patch("studio_dialog.synthesize_ollama_speech") as synthesize:
                     dialog._prepare_voiceover("Narration.")(folder / "narration.wav", None)
                 self.assertEqual(synthesize.call_args.args, ("Narration.", folder / "narration.wav", model))
+                self.assertTrue(synthesize.call_args.kwargs["deess"])
                 self.assertTrue(synthesize.call_args.kwargs["english_numbers"])
 
     def test_voice_preferences_survive_reopening_and_an_unavailable_voice_falls_back(self):
@@ -181,6 +185,7 @@ class SpeechUiTests(unittest.TestCase):
                 original.script.insert("1.0", "Keep this draft out of preferences.")
                 original.speed.set("1.25")
                 original.cloud_delivery.set("Professional")
+                original.ollama_deess.set(True)
                 original.ollama_english_numbers.set(True)
                 original.paragraph_pause.set("Long")
                 original.voice_export_format.set("MP3")
@@ -193,6 +198,8 @@ class SpeechUiTests(unittest.TestCase):
                 self.assertEqual(restored._voice, first)
                 self.assertEqual(restored.speed.get(), "1.25")
                 self.assertEqual(restored.cloud_delivery.get(), "Professional")
+                self.assertTrue(restored.ollama_deess.get())
+                self.assertEqual(restored.ollama_deess_option.winfo_manager(), "")
                 self.assertTrue(restored.ollama_english_numbers.get())
                 self.assertEqual(restored.paragraph_pause.get(), "Long")
                 self.assertEqual(restored.voice_export_format.get(), "MP3")
@@ -307,6 +314,60 @@ class SpeechUiTests(unittest.TestCase):
             playback["finished"](None)
             self.assertEqual(player.play.call_count, 3)
             self.assertEqual(studio.playback_time.cget("text"), "02:05 / 02:05")
+
+    def test_timeline_keyboard_focus_seeks_without_stealing_script_space(self):
+        root, studio = self.make_dialog()
+        root.geometry("1100x750")
+        root.deiconify()
+        root.update()
+        focus = studio.timeline_focus
+        self.assertFalse(root.tk.getboolean(tk.Frame.cget(focus, "takefocus")))
+
+        studio._load_playback_output(Path("narration.wav"), 12)
+        self.assertTrue(root.tk.getboolean(tk.Frame.cget(focus, "takefocus")))
+        previous = focus.tk_focusPrev()
+        self.assertNotEqual(previous, focus)
+        previous.focus_force()
+        root.update()
+        previous.event_generate("<Tab>")
+        root.update()
+        self.assertEqual(root.focus_get(), focus)
+        self.assertEqual(focus.cget("border_width"), 2)
+
+        with patch.object(studio, "_player") as player:
+            focus.event_generate("<Right>")
+            self.assertEqual(studio.playback_timeline.get(), 5)
+            studio.play_audio.invoke()
+            playback = player.play.call_args.kwargs
+            self.assertEqual(playback["start_at"], 5)
+            focus.event_generate("<Right>")
+            playback["finished"](None)
+            self.assertEqual(player.play.call_args.kwargs["start_at"], 10)
+            studio.play_audio.invoke()
+            playback = player.play.call_args.kwargs
+            focus.event_generate("<Left>")
+            playback["position"](11)
+            playback["finished"](None)
+            self.assertEqual(studio.play_audio.cget("text"), "Resume")
+            self.assertEqual(studio.playback_timeline.get(), 5)
+
+        for _ in range(4):
+            focus.event_generate("<Right>")
+        self.assertEqual(studio.playback_timeline.get(), 12)
+        for _ in range(4):
+            focus.event_generate("<Left>")
+        self.assertEqual(studio.playback_timeline.get(), 0)
+
+        studio.script.insert("1.0", "First")
+        studio.script.focus_force()
+        root.update()
+        editor = root.focus_get()
+        self.assertNotEqual(editor, focus)
+        self.assertEqual(focus.cget("border_width"), 0)
+        editor.mark_set("insert", "end-1c")
+        editor.event_generate("<KeyPress-space>")
+        self.assertEqual(studio.script.get("1.0", "end-1c"), "First ")
+        self.assertEqual(studio.playback_timeline.get(), 0)
 
     def test_pause_resumes_from_the_final_position_and_stop_resets_it(self):
         _, studio = self.make_dialog()
