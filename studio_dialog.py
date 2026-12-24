@@ -25,7 +25,7 @@ from speech_pronunciation import apply_pronunciations, load_pronunciations
 from speech_engine import SPEECH_LANGUAGES, available_voices, available_whisper_models, default_voice, default_whisper_model, synthesize_speech, transcribe_media
 from studio_runtime import StagedOutput, StudioCancelled, check_cancel, find_libreoffice
 from ui_dispatch import TkEventBridge, cancel_widget_callbacks
-from qr_generator import create_qr_image, save_qr_png
+from qr_generator import contact_payload, create_qr_image, save_qr, wifi_payload
 from utils import format_file_size, format_saved_percentage, open_file_or_folder
 
 
@@ -344,52 +344,149 @@ class StudioToolsPanel(ctk.CTkFrame):
         self._run(work, describe_result if compressing else None)
 
     def _qr_generator(self, tab):
-        self._copy(tab, "Create a QR code for a link or any short text. Generation stays on this computer.")
-        ctk.CTkLabel(tab, text="Text or URL", anchor="w").pack(fill="x", padx=14, pady=(12, 4))
-        self.qr_content = ctk.CTkTextbox(tab, height=85)
-        self.qr_content.pack(fill="x", padx=14)
+        self._copy(tab, "Create a QR code for a link, text, Wi-Fi network, or contact. Generation stays on this computer.")
+        self.qr_kind = tk.StringVar(master=tab, value="Link or text")
+        ctk.CTkSegmentedButton(tab, values=["Link or text", "Wi-Fi", "Contact"], variable=self.qr_kind,
+                               command=self._show_qr_fields).pack(anchor="w", padx=14, pady=(8, 4))
+        holder = ctk.CTkFrame(tab, fg_color="transparent")
+        holder.pack(fill="x", padx=14)
+        text = ctk.CTkFrame(holder, fg_color="transparent")
+        ctk.CTkLabel(text, text="Text or URL", anchor="w").pack(fill="x")
+        self.qr_content = ctk.CTkTextbox(text, height=85)
+        self.qr_content.pack(fill="x")
+
+        def form(names):
+            frame = ctk.CTkFrame(holder, fg_color="transparent")
+            frame.grid_columnconfigure((0, 1), weight=1, uniform="qr")
+            values = {}
+            for index, (key, label) in enumerate(names):
+                row, column = index // 2 * 2, index % 2
+                ctk.CTkLabel(frame, text=label, anchor="w").grid(row=row, column=column, sticky="ew", padx=(0, 10))
+                values[key] = tk.StringVar(master=frame)
+                ctk.CTkEntry(frame, textvariable=values[key]).grid(row=row + 1, column=column, sticky="ew", padx=(0, 10))
+            return frame, values
+
+        wifi, self.qr_wifi = form((("name", "Network name"), ("password", "Password")))
+        self.qr_security = tk.StringVar(master=wifi, value="WPA")
+        self.qr_hidden = tk.BooleanVar(master=wifi, value=False)
+        options = ctk.CTkFrame(wifi, fg_color="transparent")
+        options.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ctk.CTkLabel(options, text="Security").pack(side="left", padx=(0, 8))
+        ctk.CTkOptionMenu(options, variable=self.qr_security, values=["WPA", "WEP", "None"], width=90).pack(side="left")
+        ctk.CTkCheckBox(options, text="Hidden network", variable=self.qr_hidden).pack(side="left", padx=14)
+        contact, self.qr_contact = form((("name", "Full name"), ("company", "Company"), ("title", "Job title"),
+                                         ("phone", "Phone"), ("email", "Email"), ("website", "Website")))
+        self._qr_forms = {"Link or text": text, "Wi-Fi": wifi, "Contact": contact}
+        self._show_qr_fields("Link or text")
+
+        design = ctk.CTkFrame(tab, fg_color="transparent")
+        design.pack(fill="x", padx=14, pady=(12, 0))
+        self.qr_color = tk.StringVar(master=tab, value="#000000")
+        self.qr_background = tk.StringVar(master=tab, value="#FFFFFF")
+        self.qr_transparent = tk.BooleanVar(master=tab, value=False)
+        for label, variable in (("Code color", self.qr_color), ("Background", self.qr_background)):
+            ctk.CTkLabel(design, text=label).pack(side="left", padx=(0, 6))
+            ctk.CTkEntry(design, textvariable=variable, width=84).pack(side="left")
+            ctk.CTkButton(design, text="Pick", width=48,
+                          command=lambda v=variable: self._pick_qr_color(v)).pack(side="left", padx=(4, 14))
+        ctk.CTkCheckBox(design, text="Transparent background", variable=self.qr_transparent).pack(side="left")
+        self.qr_logo = None
+        logo = ctk.CTkFrame(tab, fg_color="transparent")
+        logo.pack(fill="x", padx=14, pady=(8, 0))
+        self._button(logo, "Add logo…", self._choose_qr_logo, width=100).pack(side="left")
+        self.qr_logo_remove = ctk.CTkButton(logo, text="Remove", width=74, state="disabled", command=self._clear_qr_logo)
+        self.qr_logo_remove.pack(side="left", padx=8)
+        self.qr_logo_label = ctk.CTkLabel(logo, text="No logo", anchor="w")
+        self.qr_logo_label.pack(side="left")
+
         row = ctk.CTkFrame(tab, fg_color="transparent")
         row.pack(fill="x", padx=14, pady=12)
         ctk.CTkLabel(row, text="PNG size").pack(side="left", padx=(0, 8))
-        self.qr_pixel_size = tk.StringVar(value="2048")
+        self.qr_pixel_size = tk.StringVar(master=tab, value="2048")
         ctk.CTkOptionMenu(row, variable=self.qr_pixel_size, values=["512", "1024", "2048", "4096"], width=90).pack(side="left")
-        ctk.CTkLabel(row, text="× same height").pack(side="left", padx=(6, 0))
         self._button(row, "Preview QR code", self._preview_qr, width=130).pack(side="left", padx=12)
-        self._button(row, "Save PNG…", self._save_qr, width=110).pack(side="left")
-        self.qr_preview = ctk.CTkLabel(tab, text="Enter text and select Preview QR code", height=260)
+        self._button(row, "Save QR code…", self._save_qr, width=120).pack(side="left")
+        self.qr_preview = ctk.CTkLabel(tab, text="Select Preview QR code to see it here", height=260)
         self.qr_preview.pack(padx=14, pady=(0, 10))
-        self._copy(tab, "Preview is scaled to fit. The saved PNG uses the selected pixel size with sharp QR modules and a white border.")
+        self._copy(tab, "Save as PNG for screens or SVG for print. SVG stays sharp at any size. "
+                   "Scan the saved code with a phone before you print it.")
+
+    def _show_qr_fields(self, kind):
+        for name, frame in self._qr_forms.items():
+            if name == kind:
+                frame.pack(fill="x")
+            else:
+                frame.pack_forget()
+
+    def _pick_qr_color(self, variable):
+        from tkinter import colorchooser
+        try:
+            chosen = colorchooser.askcolor(color=variable.get(), parent=self)[1]
+        except tk.TclError:
+            chosen = colorchooser.askcolor(parent=self)[1]
+        if chosen:
+            variable.set(chosen.upper())
+
+    def _choose_qr_logo(self):
+        name = filedialog.askopenfilename(parent=self, title="Choose a logo",
+                                          filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])
+        if name:
+            self.qr_logo = Path(name)
+            self.qr_logo_label.configure(text=self.qr_logo.name)
+            self.qr_logo_remove.configure(state="normal")
+
+    def _clear_qr_logo(self):
+        self.qr_logo = None
+        self.qr_logo_label.configure(text="No logo")
+        self.qr_logo_remove.configure(state="disabled")
 
     def _qr_values(self):
-        return self.qr_content.get("1.0", "end-1c"), int(self.qr_pixel_size.get())
+        kind = self.qr_kind.get()
+        if kind == "Wi-Fi":
+            content = wifi_payload(self.qr_wifi["name"].get(), self.qr_wifi["password"].get(),
+                                   self.qr_security.get(), self.qr_hidden.get())
+        elif kind == "Contact":
+            values = {key: variable.get() for key, variable in self.qr_contact.items()}
+            content = contact_payload(values.pop("name"), **values)
+        else:
+            content = self.qr_content.get("1.0", "end-1c")
+        return content, {"color": self.qr_color.get().strip(), "logo": self.qr_logo,
+                         "background": None if self.qr_transparent.get() else self.qr_background.get().strip()}
+
+    def _render_qr(self):
+        try:
+            content, design = self._qr_values()
+            return content, design, create_qr_image(content, pixel_size=512, **design)
+        except (ValueError, OverflowError) as exc:
+            messagebox.showerror("QR code", str(exc), parent=self)
+            return None
 
     def _preview_qr(self):
-        try:
-            content, pixel_size = self._qr_values()
-            image = create_qr_image(content, pixel_size=512)
-        except (ValueError, OverflowError) as exc:
-            messagebox.showerror("QR code", str(exc), parent=self)
+        rendered = self._render_qr()
+        if rendered is None:
             return
-        image.thumbnail((250, 250), Image.Resampling.NEAREST)
+        _, _, image = rendered
+        image = image.resize((250, 250), Image.Resampling.LANCZOS)
         self._qr_preview_image = ctk.CTkImage(light_image=image, dark_image=image, size=image.size)
-        self.qr_preview.configure(image=self._qr_preview_image, text="")
-        self.status.set(f"QR code ready. Save as {pixel_size} × {pixel_size} PNG.")
+        # Show transparent codes on white, the surface they need to scan.
+        self.qr_preview.configure(image=self._qr_preview_image, text="", fg_color="#FFFFFF")
+        self.status.set("QR code ready. Save it as a PNG or SVG.")
 
     def _save_qr(self):
-        try:
-            content, pixel_size = self._qr_values()
-            create_qr_image(content, pixel_size=512)
-        except (ValueError, OverflowError) as exc:
-            messagebox.showerror("QR code", str(exc), parent=self)
+        rendered = self._render_qr()
+        if rendered is None:
             return
+        content, design, _ = rendered
+        pixel_size = int(self.qr_pixel_size.get())
         folder = Path(self.output.get()).expanduser()
         destination = filedialog.asksaveasfilename(
             parent=self, title="Save QR code", initialdir=str(folder if folder.is_dir() else Path.home()),
-            initialfile="qr-code.png", defaultextension=".png", filetypes=[("PNG image", "*.png")],
+            initialfile="qr-code.png", defaultextension=".png",
+            filetypes=[("PNG image", "*.png"), ("SVG vector", "*.svg")],
         )
         if not destination:
             return
-        self._run(lambda _progress: save_qr_png(content, Path(destination), pixel_size=pixel_size))
+        self._run(lambda _progress: save_qr(content, Path(destination), pixel_size=pixel_size, **design))
 
     def _face_blur(self, tab):
         self._copy(tab, "Protect children's privacy in event photos. Faces are detected locally with OpenCV YuNet, "

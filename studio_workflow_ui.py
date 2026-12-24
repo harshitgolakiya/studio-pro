@@ -78,6 +78,8 @@ class WorkflowPanel:
         notes = {
             "image-background": "Auto uses BiRefNet when installed. Clean edge colors reduces background tint around soft edges. Use Compare first result to check the cutout on light and dark backgrounds.",
             "image-restore": "Natural blends the AI result with the source image to soften changes to texture and lettering. Full uses the model output as-is. Use 1× to keep the original size.",
+            "image-contact-sheet": "Place the selected images on numbered pages, in the order listed, so a client can choose by number.",
+            "video-captions": "Saves an MP4 with the captions drawn into the picture. With no file chosen, Shadow uses an SRT or VTT with the same name beside the video, or transcribes the speech and saves that transcript too. To fix wording, edit the transcript and run this again with it selected.",
             "ai-clean-text": "Clean up TXT, Markdown, SRT, or VTT files. Subtitle timings and speaker labels are carried into the new file. First-time setup is available in Local AI.",
             "ai-summarize-text": "Pick key passages from a TXT, Markdown, SRT, or VTT file and save them as a Markdown summary. Subtitle excerpts include their source timestamps.",
             "pdf-redact": "Redacted pages are flattened. Regions use PDF points from the top-left: [page,left,top,right,bottom].",

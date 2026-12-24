@@ -8,8 +8,8 @@ from tool_search import search_tools
 from agency_roles import ROLE_TOOLS
 
 SECTIONS = {
-    'Images': ('Resize, convert and watermark', {'convert-image', 'image-upscale', 'image-responsive', 'image-background', 'image-restore', 'image-object', 'optimize', 'face-blur', 'qr-generate', 'plugin-codec', 'plugin-process', 'print-cmyk'}),
-    'Video': ('Compress, trim and export', {'convert-video', 'trim'}),
+    'Images': ('Resize, convert and watermark', {'convert-image', 'image-upscale', 'image-responsive', 'image-background', 'image-restore', 'image-object', 'optimize', 'face-blur', 'qr-generate', 'image-contact-sheet', 'plugin-codec', 'plugin-process', 'print-cmyk'}),
+    'Video': ('Compress, trim and export', {'convert-video', 'trim', 'video-captions'}),
     'Audio': ('Voiceovers, transcripts and cleanup', {'convert-audio', 'transcribe', 'speak', 'audio', 'speech-batch', 'audio-isolate'}),
     'Documents & PDF': ('Convert, edit and manage pages', set()),
     'Data': ('Spreadsheets and structured data', set()),
@@ -20,8 +20,8 @@ SECTIONS = {
 
 
 COLLECTION_GROUPS = {
-    'Images': [('Convert & optimize', ('convert-image','image-upscale','image-responsive','optimize','face-blur','preview')), ('AI tools', ('image-restore','image-background','image-object')), ('Create', ('qr-generate',)), ('Print & plugins', ('print-cmyk','print-import','plugin-codec','plugin-process'))],
-    'Video': [('Convert & edit', ('convert-video','trim','preview','download')), ('Audio & transcription', ('audio','audio-isolate','transcribe','speech-batch')), ('Subtitles', ('subtitle-edit','subtitle-translate','ai-clean-text'))],
+    'Images': [('Convert & optimize', ('convert-image','image-upscale','image-responsive','optimize','face-blur','preview')), ('AI tools', ('image-restore','image-background','image-object')), ('Create', ('image-contact-sheet','qr-generate')), ('Print & plugins', ('print-cmyk','print-import','plugin-codec','plugin-process'))],
+    'Video': [('Convert & edit', ('convert-video','trim','preview','download')), ('Audio & transcription', ('audio','audio-isolate','transcribe','speech-batch')), ('Subtitles', ('video-captions','subtitle-edit','subtitle-translate','ai-clean-text'))],
     'Audio': [('Create & convert', ('speak','convert-audio','audio','preview')), ('Speech & transcripts', ('transcribe','speech-batch','audio-isolate'))],
     'Documents & PDF': [('Convert & edit', ('convert-document','office-edit','office-replace','text-translate','office-properties','office-set-properties')),
                        ('PDF pages', ('pdf-merge','pdf-extract','pdf-rotate','pdf-compress','pdf-images')),

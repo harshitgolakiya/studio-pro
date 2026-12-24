@@ -61,7 +61,7 @@ def tool_catalog() -> list[Tool]:
         tool('preview', 'Preview file', 'Inspect', 'Inspect the selected file before processing it.', 'image video audio document'),
         tool('optimize', 'Compare image quality', 'Images', 'Compare codecs, file size, and image quality.', 'image'),
         tool('face-blur', 'Blur faces (child privacy)', 'Images', 'Detect faces locally, mark each Child or Adult, and export copies with child faces blurred.', 'image', True),
-        tool('qr-generate', 'Generate QR code', 'Images', 'Create a scannable QR code from text or a URL and save it as a PNG.', no_input=True),
+        tool('qr-generate', 'Generate QR code', 'Images', 'Create a QR code for a link, text, Wi-Fi, or contact, with your colors and logo.', no_input=True),
         tool('trim', 'Trim video', 'Video', 'Choose the start and end of a clip.', 'video'),
         tool('transcribe', 'Audio to text', 'Speech', 'Turn a recording or video into text or subtitles.', 'audio video'),
         tool('speak', 'Text to audio', 'Speech', 'Write a script or load document text and create a voiceover.', 'text document', False, True),
@@ -86,7 +86,7 @@ def tool_catalog() -> list[Tool]:
     }
     for key, (group, description, tags, multiple) in base.items():
         tools.append(tool(key, ACTION_LABELS[key], group, description, tags, multiple))
-    tags_by_group = {'Images': 'image', 'PDF': 'pdf', 'Office': 'office', 'Data': 'data', 'Subtitles': 'subtitle', 'Local AI': 'text subtitle',
+    tags_by_group = {'Images': 'image', 'Video': 'video', 'PDF': 'pdf', 'Office': 'office', 'Data': 'data', 'Subtitles': 'subtitle', 'Local AI': 'text subtitle',
                      'Speech': 'audio video', 'Delivery': 'archive', 'Print': 'pdf',
                      'Projects': 'file folder', 'Integrations': 'file'}
     overrides = {'text-translate': 'text', 'folder-manifest': 'folder', 'folder-verify': 'folder',
@@ -94,7 +94,7 @@ def tool_catalog() -> list[Tool]:
                  'plugin-codec': 'image', 'plugin-process': 'image'}
     for key, (group, label, _) in WORKFLOWS.items():
         tools.append(tool(key, label, group, f'{label} with local processing and saved output.',
-                          overrides.get(key, tags_by_group[group]), key in {'image-upscale', 'image-responsive', 'image-background', 'image-restore', 'speech-batch', 'project-delivery'}, key == 'pdf-identity'))
+                          overrides.get(key, tags_by_group[group]), key in {'image-upscale', 'image-responsive', 'image-contact-sheet', 'image-background', 'image-restore', 'speech-batch', 'project-delivery'}, key == 'pdf-identity'))
     for key, title, group, description in (
         ('projects', 'Projects & campaigns', 'Projects', 'Plan campaign export sets, save client presets, and prepare delivery packages.'),
         ('reviews', 'Campaign reviews & approvals', 'Projects', 'Comment on file versions, track changes, and package approved deliverables locally.'),

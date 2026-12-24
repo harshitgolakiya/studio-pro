@@ -18,9 +18,16 @@ privacy** or the command palette. See [FACE_BLUR.md](FACE_BLUR.md).
 
 A native CustomTkinter desktop media conversion and compression suite for Windows. Media processing runs locally on your device. Model setup, the optional downloader, and publishing integrations use the network.
 
-To create a QR code, open **Images → Generate QR code** or **Studio Tools → QR code generator**.
-Enter text or a URL, preview the code, then save a PNG at 512, 1024, 2048, or
-4096 pixels square. The preview is scaled to fit; QR generation runs locally.
+To create a QR code, open **Images → Generate QR code**. Make codes for links,
+text, Wi-Fi networks, and contacts, choose colors, and add a logo. Save a PNG up
+to 4096 pixels square for screens or an SVG for print. QR generation runs locally.
+
+To put captions on a video, open **Video → Add captions to video**. Choose an SRT
+or VTT file, or leave it empty: Shadow uses a subtitle file with the same name
+beside the video, or transcribes the speech. The result is a new MP4.
+
+To send a client a set of images to choose from, select them and open **Images →
+Create contact sheet**. It places them on numbered PDF or PNG pages.
 
 ![Shadow](assets/icon.ico)
 

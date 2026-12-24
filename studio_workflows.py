@@ -39,6 +39,21 @@ WORKFLOWS = {
         F("strength", "Restoration strength", "Natural", choices=("Natural", "Full")),
         F("backend", "Processing", "Auto", choices=("Auto", "CPU")),
     ]),
+    "image-contact-sheet": ("Images", "Create contact sheet", [
+        F("title", "Title (optional)"),
+        F("page", "Page", "A4 landscape", choices=("A4 landscape", "A4 portrait", "Letter landscape", "Letter portrait")),
+        F("columns", "Images per row", "Auto", choices=("Auto", "1", "2", "3", "4", "5", "6")),
+        F("show_names", "Show file names", True, "bool"),
+        F("format", "Output format", "PDF", choices=("PDF", "PNG")),
+    ]),
+    "video-captions": ("Video", "Add captions to video", [
+        F("subtitles", "Subtitle file (optional, SRT or VTT)", "", "file"),
+        F("when_missing", "If no file is chosen", "Find or transcribe", choices=("Find or transcribe", "Matching file only")),
+        F("language", "Spoken language code for transcription (empty = detect)", "en"),
+        F("style", "Style", "Outline", choices=("Outline", "Box")),
+        F("text_size", "Text size", "Medium", choices=("Small", "Medium", "Large")),
+        F("position", "Position", "Bottom", choices=("Bottom", "Middle", "Top")),
+    ]),
     "pdf-protect": ("PDF", "Protect PDF", [F("open_password", "Open password", "", "password"), F("owner_password", "Owner password", "", "password"), PASSWORD, F("allow_printing", "Allow printing", True, "bool"), F("allow_copying", "Allow copying", False, "bool"), F("allow_editing", "Allow editing", False, "bool")]),
     "pdf-unlock": ("PDF", "Unlock PDF", [PASSWORD]),
     "pdf-redact": ("PDF", "Redact text / regions", [F("terms", "Text or patterns to remove (one per line)", "", "lines"), F("regions", "Regions [page,left,top,right,bottom] (JSON array)", "[]", "json"), PAGES, PASSWORD, F("regex", "Use regular expressions", False, "bool"), F("match_case", "Match case", False, "bool")]),
@@ -131,6 +146,11 @@ def run_workflow(action, sources, output_dir, options=None, cancel_check=None, p
     if action == "image-restore":
         from image_exports import run_image_restoration
         return run_image_restoration(sources, Path(output_dir), opts, cancel_check=cancel_check, progress=progress)
+    if action == "image-contact-sheet":
+        from contact_sheet import create_contact_sheet
+        opts["fmt"] = opts.pop("format")
+        paths, details = create_contact_sheet(sources, Path(output_dir), **opts, cancel_check=cancel_check, progress=progress)
+        return StudioResult(paths, details, "could_not_open" not in details)
     if action not in {"pdf-identity", "speech-batch", "project-delivery"} and len(sources) != 1:
         raise ValueError("Choose one input for this action")
     source = sources[0] if sources else Path("signer")
@@ -140,6 +160,11 @@ def run_workflow(action, sources, output_dir, options=None, cancel_check=None, p
         path, model = run_text_tool(source, output_dir, summarize=action == "ai-summarize-text", model=opts["model"],
                                     cancel_check=cancel_check, progress=progress)
         return StudioResult([path], {"model": model})
+    if action == "video-captions":
+        from video_captions import caption_video
+        opts["subtitles"] = Path(opts["subtitles"]) if opts["subtitles"] else None
+        paths, details = caption_video(source, output_dir, **opts, cancel_check=cancel_check, progress=progress)
+        return StudioResult(paths, details)
     if action == "image-object":
         if not opts["mask"]:
             raise ValueError("Choose a mask image. White pixels mark the area to remove.")
