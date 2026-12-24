@@ -13,11 +13,11 @@ jobs:
       - run: python -m pip install -r requirements-studio.txt
       - name: Stage native runtimes
         run: |
-          brew install ffmpeg ghostscript
+          brew install ffmpeg-full ghostscript
           bash setup_studio_macos.sh
           mkdir -p vendor/ffmpeg-mac vendor/ghostscript/bin
-          cp "$(command -v ffmpeg)" vendor/ffmpeg-mac/ffmpeg
-          cp "$(command -v ffprobe)" vendor/ffmpeg-mac/ffprobe
+          cp "$(brew --prefix ffmpeg-full)/bin/ffmpeg" vendor/ffmpeg-mac/ffmpeg
+          cp "$(brew --prefix ffmpeg-full)/bin/ffprobe" vendor/ffmpeg-mac/ffprobe
           cp "$(command -v gs)" vendor/ghostscript/bin/gs
           ditto "$(brew --prefix ghostscript)/share/ghostscript" vendor/ghostscript/share/ghostscript
           python setup_studio_models.py

@@ -43,9 +43,10 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install -r requirements-studio.txt
 
+      # Video captions need the libass "ass" filter, which only ffmpeg-full has.
       - name: Install FFmpeg via Homebrew
         run: |
-          brew install ffmpeg ghostscript
+          brew install ffmpeg-full ghostscript
           if [[ "$SHADOW_MAC_DOWNLOADABLE_MODELS" != "1" ]]; then
             bash setup_studio_macos.sh
           fi
@@ -53,9 +54,11 @@ jobs:
       - name: Stage bundled FFmpeg binaries
         run: |
           mkdir -p vendor/ffmpeg-mac
-          cp "$(command -v ffmpeg)" vendor/ffmpeg-mac/ffmpeg
-          cp "$(command -v ffprobe)" vendor/ffmpeg-mac/ffprobe
+          cp "$(brew --prefix ffmpeg-full)/bin/ffmpeg" vendor/ffmpeg-mac/ffmpeg
+          cp "$(brew --prefix ffmpeg-full)/bin/ffprobe" vendor/ffmpeg-mac/ffprobe
           chmod +x vendor/ffmpeg-mac/ffmpeg vendor/ffmpeg-mac/ffprobe
+          vendor/ffmpeg-mac/ffmpeg -hide_banner -filters > "$RUNNER_TEMP/filters.txt"
+          grep -E ' ass +V->V' "$RUNNER_TEMP/filters.txt"
           mkdir -p vendor/ghostscript/bin
           cp "$(command -v gs)" vendor/ghostscript/bin/gs
           ditto "$(brew --prefix ghostscript)/share/ghostscript" vendor/ghostscript/share/ghostscript
@@ -155,7 +158,9 @@ jobs:
               Image.new('RGB', (400, 300), 'red').save(photo)
               assert run_action('image-contact-sheet', [photo], root / 'out').outputs[0].is_file()
           PY
-          dist/Shadow.app/Contents/MacOS/Shadow --run-hook-script "$RUNNER_TEMP/verify_shadow_download.py"
+          # Block Homebrew so a library missing from the app fails here, as it would on a user's Mac.
+          sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew"))' \
+            dist/Shadow.app/Contents/MacOS/Shadow --run-hook-script "$RUNNER_TEMP/verify_shadow_download.py"
           codesign --verify --deep --strict dist/Shadow.app
 
       - name: Upload verification reports
