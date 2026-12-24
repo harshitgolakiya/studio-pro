@@ -15,7 +15,18 @@ import zipfile
 
 from settings import get_app_data_dir, load_settings
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.4"
+
+
+def build_stamp() -> str:
+    """'built 2026-10-13 11:57' for a packaged exe, 'source checkout' otherwise."""
+    if not getattr(sys, "frozen", False):
+        return "source checkout"
+    try:
+        stamp = datetime.fromtimestamp(Path(sys.executable).stat().st_mtime)
+        return "built " + stamp.strftime("%Y-%m-%d %H:%M")
+    except OSError:
+        return "built (unknown date)"
 LOG_NAME = "shadow.log"
 _REDACT_KEYS = ("license_key", "stream_cookie_file")
 
@@ -104,6 +115,7 @@ def system_report() -> dict[str, Any]:
     report: dict[str, Any] = {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "app_version": APP_VERSION,
+        "build": build_stamp(),
         "frozen": bool(getattr(sys, "frozen", False)),
         "python": sys.version,
         "platform": platform.platform(),
@@ -147,6 +159,19 @@ def export_diagnostics(destination: Path, history_lines: int = 500) -> Path:
     data_dir = get_app_data_dir()
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("system.json", json.dumps(system_report(), indent=2))
+        try:
+            import crash_watch
+
+            crash_report = crash_watch.report_path()
+            if crash_report.is_file():
+                zf.write(crash_report, "crash/last-crash.json")
+            for dump in crash_watch.recent_dumps(None, limit=2):
+                try:
+                    zf.write(dump, f"crash/{dump.name}")
+                except OSError:
+                    pass
+        except Exception:
+            pass
         zf.writestr("settings.json", json.dumps(redacted_settings(), indent=2))
         history = data_dir / "history.jsonl"
         if history.is_file():

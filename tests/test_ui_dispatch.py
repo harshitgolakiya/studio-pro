@@ -27,6 +27,16 @@ class _FakeRoot:
 
 
 class TkEventBridgeTests(unittest.TestCase):
+    def test_deferred_main_thread_post_waits_for_tk_timer(self) -> None:
+        root = _FakeRoot()
+        bridge = TkEventBridge(root)  # type: ignore[arg-type]
+        calls: list[int] = []
+        self.assertTrue(bridge.post(lambda: calls.append(1), defer=True))
+        self.assertEqual(calls, [])
+        bridge._drain()
+        self.assertEqual(calls, [1])
+        bridge.close()
+
     def test_worker_post_runs_only_when_main_thread_drains(self) -> None:
         root = _FakeRoot()
         bridge = TkEventBridge(root)  # type: ignore[arg-type]

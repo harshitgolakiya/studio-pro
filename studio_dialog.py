@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
+from PIL import Image
 
 from design_system import ACCENT_TEXT_DARK, ACCENT_TEXT_LIGHT
 from doc_converter import SUPPORTED_DOCUMENT_EXTENSIONS, to_plain_text
@@ -24,6 +25,7 @@ from speech_pronunciation import apply_pronunciations, load_pronunciations
 from speech_engine import SPEECH_LANGUAGES, available_voices, available_whisper_models, default_voice, default_whisper_model, synthesize_speech, transcribe_media
 from studio_runtime import StagedOutput, StudioCancelled, check_cancel, find_libreoffice
 from ui_dispatch import TkEventBridge, cancel_widget_callbacks
+from qr_generator import create_qr_image, save_qr_png
 from utils import format_file_size, format_saved_percentage, open_file_or_folder
 
 
@@ -121,7 +123,8 @@ class StudioToolsPanel(ctk.CTkFrame):
         tabs.grid(row=1, column=0, sticky="nsew")
         for name, build in (("PDF Tools", self._pdf_tools),
                             ("Audio to Text", self._transcription), ("Text to Audio", self._synthesis),
-                            ("Audio Tools", self._audio_tools), ("Engines", self._engines)):
+                            ("Audio Tools", self._audio_tools), ("Face Blur", self._face_blur),
+                            ("QR Code", self._qr_generator), ("Engines", self._engines)):
             body = ctk.CTkScrollableFrame(tabs.add(name), fg_color="transparent")
             body.pack(fill="both", expand=True)
             build(body)
@@ -173,6 +176,9 @@ class StudioToolsPanel(ctk.CTkFrame):
         elif key in WORKFLOWS:
             self.panels["Advanced workflows"].select_tool(key, paths)
             self.show_page("Advanced workflows")
+        elif key == "qr-generate":
+            self.show_page("QR Code")
+            self.qr_content.focus_set()
         elif key in {"ocr", "data-convert", "data-clean", "data-export-sheets", "archive-create", "archive-extract", "delivery-create", "delivery-verify"}:
             from studio_actions import ACTION_LABELS
             page = "OCR" if key == "ocr" else "Data" if key.startswith("data-") else "Archives"
@@ -336,6 +342,71 @@ class StudioToolsPanel(ctk.CTkFrame):
             return f"{result.name}\n{size_change} · {savings}\n{method}" + (f" · {reason}" if reason else "")
 
         self._run(work, describe_result if compressing else None)
+
+    def _qr_generator(self, tab):
+        self._copy(tab, "Create a QR code for a link or any short text. Generation stays on this computer.")
+        ctk.CTkLabel(tab, text="Text or URL", anchor="w").pack(fill="x", padx=14, pady=(12, 4))
+        self.qr_content = ctk.CTkTextbox(tab, height=85)
+        self.qr_content.pack(fill="x", padx=14)
+        row = ctk.CTkFrame(tab, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=12)
+        ctk.CTkLabel(row, text="PNG size").pack(side="left", padx=(0, 8))
+        self.qr_pixel_size = tk.StringVar(value="2048")
+        ctk.CTkOptionMenu(row, variable=self.qr_pixel_size, values=["512", "1024", "2048", "4096"], width=90).pack(side="left")
+        ctk.CTkLabel(row, text="× same height").pack(side="left", padx=(6, 0))
+        self._button(row, "Preview QR code", self._preview_qr, width=130).pack(side="left", padx=12)
+        self._button(row, "Save PNG…", self._save_qr, width=110).pack(side="left")
+        self.qr_preview = ctk.CTkLabel(tab, text="Enter text and select Preview QR code", height=260)
+        self.qr_preview.pack(padx=14, pady=(0, 10))
+        self._copy(tab, "Preview is scaled to fit. The saved PNG uses the selected pixel size with sharp QR modules and a white border.")
+
+    def _qr_values(self):
+        return self.qr_content.get("1.0", "end-1c"), int(self.qr_pixel_size.get())
+
+    def _preview_qr(self):
+        try:
+            content, pixel_size = self._qr_values()
+            image = create_qr_image(content, pixel_size=512)
+        except (ValueError, OverflowError) as exc:
+            messagebox.showerror("QR code", str(exc), parent=self)
+            return
+        image.thumbnail((250, 250), Image.Resampling.NEAREST)
+        self._qr_preview_image = ctk.CTkImage(light_image=image, dark_image=image, size=image.size)
+        self.qr_preview.configure(image=self._qr_preview_image, text="")
+        self.status.set(f"QR code ready. Save as {pixel_size} × {pixel_size} PNG.")
+
+    def _save_qr(self):
+        try:
+            content, pixel_size = self._qr_values()
+            create_qr_image(content, pixel_size=512)
+        except (ValueError, OverflowError) as exc:
+            messagebox.showerror("QR code", str(exc), parent=self)
+            return
+        folder = Path(self.output.get()).expanduser()
+        destination = filedialog.asksaveasfilename(
+            parent=self, title="Save QR code", initialdir=str(folder if folder.is_dir() else Path.home()),
+            initialfile="qr-code.png", defaultextension=".png", filetypes=[("PNG image", "*.png")],
+        )
+        if not destination:
+            return
+        self._run(lambda _progress: save_qr_png(content, Path(destination), pixel_size=pixel_size))
+
+    def _face_blur(self, tab):
+        self._copy(tab, "Protect children's privacy in event photos. Faces are detected locally with OpenCV YuNet, "
+                   "you mark each one Child or Adult, and approved images are exported with the child faces strongly "
+                   "blurred or pixelated. Originals are never modified and nothing is uploaded.")
+        self._button(tab, "Open face blur workspace", lambda: self._master._open_face_blur_tool()).pack(anchor="w", padx=14, pady=8)
+        self._button(tab, "Choose photo folder…", self._face_blur_folder).pack(anchor="w", padx=14, pady=8)
+        self._copy(tab, "Workflow: import a folder → classify every face (C child · A adult) → mark each image reviewed (R) → "
+                   "Export approved. Images with no detected faces are flagged for a manual look. Progress is saved "
+                   "automatically so a 120-photo batch can be reviewed over several sessions.")
+        self._copy(tab, "No face recognition or age estimation is used: every Child / Adult decision is made by you. "
+                   "Exports keep the original resolution, colour profile and EXIF orientation.")
+
+    def _face_blur_folder(self):
+        folder = filedialog.askdirectory(parent=self, title="Choose the folder of event photos")
+        if folder:
+            self._master._open_face_blur_tool(folder)
 
     def _transcription(self, tab):
         self._copy(tab, "Transcribe recordings, interviews, voice notes, and video soundtracks locally. Export plain text, "
@@ -985,6 +1056,7 @@ class StudioToolsPanel(ctk.CTkFrame):
                   else "Ollama is ready. Download a local text model to use AI text tools.")
 
     def _refresh_engines(self):
+        from studio_readiness import speech_readiness
         def available(name):
             return importlib.util.find_spec(name) is not None
         entries = [
@@ -993,7 +1065,7 @@ class StudioToolsPanel(ctk.CTkFrame):
             ("PDF page viewer", "Ready" if available("pypdfium2") else "Missing package pypdfium2"),
             ("Transcription engine", "Ready" if available("faster_whisper") else "Missing package faster-whisper"),
             ("English transcription model", "Ready" if (default_whisper_model() / "model.bin").is_file() else "Missing — run setup_studio.ps1"),
-            ("Speech synthesis engine", "Ready" if available("piper") else "Missing package piper-tts"),
+            ("Speech synthesis engine", speech_readiness()),
             ("Voice models", ", ".join(p.stem for p in available_voices()) or "Missing — run setup_studio.ps1"),
         ]
         from ocr_engine import available_ocr_languages

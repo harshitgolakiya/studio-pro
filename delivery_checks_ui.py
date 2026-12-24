@@ -44,7 +44,7 @@ class DeliveryChecksDialog(ctk.CTkToplevel):
         self._busy=False;self.recheck_button.configure(state='normal')
         if error:self.summary.configure(text=error);return
         self.report=report;self.save_button.configure(state='normal')
-        self.summary.configure(text=f'{report["status"]} · {report["files"]} required files · {report["errors"]} errors · {report["warnings"]} warnings\nChecked against recorded formats, dimensions, hashes and configured size limits.')
+        self.summary.configure(text=f'{report["status"]} · {report["files"]} required files · {report["errors"]} errors · {report["warnings"]} warnings\nCombined outputs: {report.get("total_bytes",0)/1024/1024:.2f} MB · checks cover hashes, formats, dimensions, transparency, media streams and configured budgets.')
         for row,record in enumerate([{'file':'Campaign requirements','issues':report['issues']},*report['results']]):
             if row==0 and not record['issues']:continue
             card=ctk.CTkFrame(self.results);card.grid(row=row,column=0,sticky='ew',padx=4,pady=5)

@@ -11,6 +11,7 @@ ALIASES = {
     'image-background': 'remove background|transparent background|cutout|image segmentation',
     'image-restore': 'restore photo|ai upscale|super resolution|real esrgan|enhance image|restore jpeg',
     'image-object': 'remove object|erase object|paint mask|inpainting|fill selection',
+    'qr-generate': 'qr code|make qr|create qr|url qr|link qr|text qr|barcode square',
     'convert-video': 'make video smaller|shrink video|compress mp4|reduce video size|change video format',
     'convert-audio': 'convert mp3|wav to mp3|change audio format|export mp3',
     'convert-document': 'word to pdf|docx to pdf|export document|document conversion',

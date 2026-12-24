@@ -27,6 +27,11 @@ reportlab_barcode_modules = collect_submodules('reportlab.graphics.barcode')
 from studio_bundle import collect_studio
 studio_datas, studio_binaries, studio_imports = collect_studio()
 
+# YuNet face detector used by Studio Tools > Face blur (face_blur/core/detector.py).
+face_blur_datas = [
+    (os.path.join('face_blur', 'models', 'face_detection_yunet_2023mar.onnx'), os.path.join('face_blur', 'models')),
+]
+
 asset_datas = [
     (path, 'assets')
     for path in glob.glob(os.path.join('assets', '*'))
@@ -53,6 +58,7 @@ a = Analysis(
     datas=[
         *studio_datas,
         *asset_datas,
+        *face_blur_datas,
         *font_datas,
         ('vendor/ffmpeg/LICENSE-ffmpeg-GPLv3.txt', 'bin'),
     ],
@@ -66,6 +72,14 @@ a = Analysis(
         'PIL.ImageSequence',
         'PIL.AvifImagePlugin',
         'pillow_heif',
+        'cv2',
+        'face_blur',
+        'face_blur.core',
+        'face_blur_ui',
+        'qr_generator',
+        'qrcode',
+        'qrcode.image.pil',
+        'crash_watch',
         'customtkinter',
         'drag_drop',
         'converter',

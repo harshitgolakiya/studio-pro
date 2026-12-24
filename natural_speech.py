@@ -36,8 +36,10 @@ def voice_ready(path):
             metadata = json.loads(path.read_text(encoding='utf-8'))
             valid = metadata.get('engine') == 'kokoro' and type(metadata.get('speaker_id')) is int and 0 <= metadata['speaker_id'] < 28 and isinstance(metadata.get('label'), str)
         except (OSError, ValueError, AttributeError):return False
-        return valid and all((root / name).exists() for name in ('model.onnx','voices.bin','tokens.txt','espeak-ng-data','lexicon-us-en.txt','lexicon-gb-en.txt'))
-    return path.is_file() and Path(str(path) + '.json').is_file()
+        return valid and (root / 'espeak-ng-data').is_dir() and all(
+            (root / name).is_file() and (root / name).stat().st_size > 0
+            for name in ('model.onnx','voices.bin','tokens.txt','lexicon-us-en.txt','lexicon-gb-en.txt'))
+    return path.is_file() and path.stat().st_size > 0 and Path(str(path) + '.json').is_file()
 
 
 def voice_label(path):
@@ -131,7 +133,10 @@ def preview_script(text, limit=400):
 
 def synthesize_kokoro(text, temporary, voice_path, speed, cancel_check, progress, *,
                       paragraph_pause=DEFAULT_PARAGRAPH_PAUSE):
-    import sherpa_onnx
+    try:
+        import sherpa_onnx
+    except ImportError as exc:
+        raise RuntimeError('The Kokoro speech engine is missing. Install requirements-studio.txt, then reopen the app.') from exc
     import numpy as np
     from studio_runtime import check_cancel
     metadata = json.loads(Path(voice_path).read_text(encoding='utf-8'))

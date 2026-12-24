@@ -308,6 +308,16 @@ class WebPCompressorApp(ctk.CTk):
         self._startup_warning_job = self.after(
             200, self._show_missing_runtime_warning_if_needed
         )
+        self._previous_crash = None
+        try:
+            import crash_watch
+            from diagnostics import APP_VERSION as _version
+            self._previous_crash = crash_watch.check_previous_session(_version)
+            crash_watch.mark_running(_version)
+        except Exception:
+            self.log.debug("crash watch unavailable", exc_info=True)
+        if self._previous_crash is not None:
+            self.after(900, self._show_previous_crash_notice)
 
         self.selected_files: list[Path] = []
         self.output_directory = tk.StringVar(
@@ -663,6 +673,25 @@ class WebPCompressorApp(ctk.CTk):
                 self.status_text = tk.StringVar(value=guidance)
         except Exception:
             pass
+
+    def _show_previous_crash_notice(self) -> None:
+        report = getattr(self, "_previous_crash", None)
+        if report is None:
+            return
+        self._previous_crash = None
+        when = report.started_at.replace("T", " ") if report.started_at else "an earlier session"
+        text = (
+            f"Shadow closed unexpectedly during the session started {when}.\n\n"
+            + (f"{len(report.dumps)} crash report file(s) were found." if report.dumps
+               else "No crash report file was found, so the cause is not recorded.")
+            + "\n\nExport a diagnostics bundle now? It includes the log and the crash reports "
+              "and is the fastest way to get this fixed."
+        )
+        try:
+            if messagebox.askyesno("Shadow closed unexpectedly", text, parent=self):
+                self._export_diagnostics_bundle()
+        except Exception:
+            self.log.debug("crash notice failed", exc_info=True)
 
     def _show_missing_runtime_warning_if_needed(self) -> None:
         try:
@@ -2407,6 +2436,11 @@ class WebPCompressorApp(ctk.CTk):
                 unhook_dropfiles(self)
             except Exception:
                 pass
+        try:
+            import crash_watch
+            crash_watch.mark_clean_exit()
+        except Exception:
+            pass
         if self.active_watcher and hasattr(self.active_watcher, "stop"):
             try:
                 self.active_watcher.stop()
@@ -2420,6 +2454,13 @@ class WebPCompressorApp(ctk.CTk):
         if getattr(self, "_destroying", False):
             return
         self._destroying = True
+        try:
+            import crash_watch
+            crash_watch.mark_clean_exit()
+        except Exception:
+            pass
+        if HAS_DRAG_DROP:
+            unhook_dropfiles(self)
         for attribute in (
             "_startup_warning_job",
             "_process_events_job",
@@ -3111,6 +3152,8 @@ class WebPCompressorApp(ctk.CTk):
             PaletteAction("Browse formats…", self._open_format_browser, "Conversion", "", "target output codec", idle),
             PaletteAction("Recipes…", self._open_recipe_manager, "Conversion", "", "presets save load settings", idle),
             PaletteAction("Studio Tools…", self._open_studio_tools, "Studio", "", "office pdf transcription audio text speech voiceover"),
+            PaletteAction("Face blur (child privacy)…", lambda: self._open_face_blur_tool(), "Studio", "", "privacy children faces anonymise blur pixelate event photos clinic"),
+            PaletteAction("Generate QR code…", self._open_qr_generator, "Studio", "", "create qr text link url png"),
             PaletteAction("Preview & compare selected", self._open_selected_preview, "Inspect", "", "diff before after", has_sel),
             PaletteAction("Optimize selected…", self._open_selected_optimizer, "Inspect", "", "codec compare ssim pareto recommend", has_sel),
             PaletteAction("Trim selected video…", self._open_selected_trimmer, "Inspect", "", "cut clip", sel_is_video),
@@ -3175,14 +3218,14 @@ class WebPCompressorApp(ctk.CTk):
             anchor="w",
         ).pack(anchor="w")
 
-        from diagnostics import APP_VERSION
+        from diagnostics import APP_VERSION, build_stamp
         is_vip = is_vip_activated()
         is_pro = is_pro_activated()
         edition = "VIP Master Edition" if is_vip else ("Pro Lifetime Edition" if is_pro else "Evaluation Edition")
 
         ctk.CTkLabel(
             brand_text,
-            text=f"Version {APP_VERSION} · {edition}",
+            text=f"Version {APP_VERSION} · {edition} · {build_stamp()}",
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=APP_ACCENT,
             anchor="w",
@@ -3190,7 +3233,7 @@ class WebPCompressorApp(ctk.CTk):
 
         # Description
         desc_text = (
-            "A high-throughput, 100% offline desktop media studio for Windows.\n"
+            "A desktop media studio for Windows with local media processing.\n"
             "Engineered for batch image, video, audio, and document conversion,\n"
             "lossless compression, perceptual SSIM tuning, and automated pipelines."
         )
@@ -3296,6 +3339,31 @@ class WebPCompressorApp(ctk.CTk):
 
     def _open_history(self) -> HistoryDialog:
         return HistoryDialog(self, self._apply_recipe_settings)
+
+    def _open_face_blur_tool(self, folder: str | None = None):
+        """Open the Clinic Face Blur workspace (Studio Tools > Face blur)."""
+        dialog = getattr(self, "_face_blur_dialog", None)
+        if dialog is not None and dialog.winfo_exists():
+            dialog.lift()
+            dialog.focus_force()
+            if folder:
+                dialog.import_folder(folder)
+            return dialog
+        try:
+            from face_blur_ui import FaceBlurDialog
+        except Exception as exc:
+            messagebox.showerror(
+                "Clinic Face Blur",
+                "Face blur needs OpenCV. Install it with:" + chr(10) + "  python -m pip install -r requirements.txt" + chr(10) + chr(10) + str(exc),
+                parent=self,
+            )
+            return None
+        self._face_blur_dialog = FaceBlurDialog(self, folder)
+        return self._face_blur_dialog
+
+    def _open_qr_generator(self):
+        workspace = self._file_workspace
+        workspace.open(next(tool for tool in workspace.tools if tool.key == "qr-generate"))
 
     def _open_studio_tools(self):
         self._file_workspace.show_library()
@@ -4546,6 +4614,9 @@ class WebPCompressorApp(ctk.CTk):
             variable.trace_add("write", lambda *_args: self._render_stack())
 
     def _schedule_size_estimate(self) -> None:
+        workspace = getattr(self, '_file_workspace', None)
+        if workspace is not None:
+            workspace.quick_compress.sync()
         if not hasattr(self, "estimate_text"):
             return
         if self._estimate_after_id is not None:

@@ -66,16 +66,35 @@ def _write(path, receipt):
         stage.path.write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding='utf-8')
 
 
-def run_campaign(profile, sources, output_dir, package=True, cancel_check=None, progress=None, retry_receipt=None):
+def _processing_signature(profile):
+    from recipes import coerce_settings
+    settings = coerce_settings(profile.get('settings', {}))
+    resources = []
+    if profile.get('watermark'):
+        resources.append(profile.get('logo', ''))
+    if settings['enable_watermark']:
+        resources.append(settings['watermark_logo_path'])
+    if settings['color_profile_mode'] == 'custom':
+        resources.append(settings['color_profile_custom'])
+    assets = {str(path): _sha(path) if Path(path).is_file() else None for path in resources if path}
+    payload = {'pipeline_version': 1, 'profile': profile, 'presets': PRESETS, 'assets': assets}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def run_campaign(profile, sources, output_dir, package=True, cancel_check=None, progress=None, retry_receipt=None, rebuild_receipt=None):
     from agency_projects import run_project
     from archive_tools import build_delivery_package
     from studio_actions import StudioResult
+    if retry_receipt and rebuild_receipt:
+        raise ValueError('Choose either retry or rebuild')
     if retry_receipt:
         receipt_path = Path(retry_receipt).resolve()
         receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
         if receipt.get('version') != 1 or not isinstance(receipt.get('jobs'), list):raise ValueError('Invalid campaign receipt')
         folder = receipt_path.parent
         profile = validate_profile(receipt['profile'])
+        if receipt.get('processing_signature') and receipt['processing_signature'] != _processing_signature(profile):
+            raise ValueError('Campaign settings or brand resources changed. Rebuild into a new delivery.')
         package = receipt['package']
         if receipt.get('archive') and not (folder/receipt['archive']).resolve().is_relative_to(folder):raise ValueError('Invalid campaign archive path')
         if receipt.get('archive'):
@@ -88,16 +107,48 @@ def run_campaign(profile, sources, output_dir, package=True, cancel_check=None, 
                 raise ValueError('A completed output has changed or is missing. Start a new export to preserve the original receipt.')
     else:
         jobs = plan_exports(profile, sources)
+        previous_path = Path(rebuild_receipt).resolve() if rebuild_receipt else None
+        previous = json.loads(previous_path.read_text(encoding='utf-8')) if previous_path else None
+        if previous is not None and (previous.get('version') != 1 or not isinstance(previous.get('jobs'), list)):
+            raise ValueError('Invalid campaign receipt for rebuild')
         folder = Path(output_dir).resolve()/('campaign-'+uuid.uuid4().hex[:12])
         folder.mkdir(parents=True, exist_ok=False)
         receipt_path = folder/'campaign-receipt.json'
         receipt = {'version':1,'created':datetime.now(timezone.utc).isoformat(),'profile':profile,
-                   'package':bool(package),'status':'running','jobs':jobs}
+                   'package':bool(package),'status':'running','jobs':jobs,
+                   'processing_signature':_processing_signature(profile)}
         for job in jobs:job.update(status='pending',source_sha256=_sha(job['source']))
         _write(receipt_path, receipt)
+        if previous is not None:
+            receipt['rebuilt_from'] = str(previous_path)
+            # Reuse only exact source/settings/name matches in a new delivery.
+            # The earlier campaign and its approvals stay attached to that version.
+            matches = {(j['source'], j['preset'], j['relative_output']): j
+                       for j in previous['jobs'] if j.get('status') == 'completed'}
+            if previous.get('profile') == profile and previous.get('processing_signature') == receipt['processing_signature']:
+                for job in jobs:
+                    if cancel_check and cancel_check():
+                        break
+                    old = matches.get((job['source'], job['preset'], job['relative_output']))
+                    if not old or old.get('source_sha256') != job['source_sha256']:
+                        continue
+                    old_path = (previous_path.parent / old['relative_output']).resolve()
+                    if not old_path.is_relative_to(previous_path.parent):
+                        raise ValueError('Rebuild source must stay inside its delivery folder')
+                    if not old_path.is_file() or _sha(old_path) != old.get('output_sha256'):
+                        continue
+                    with StagedOutput(folder / job['relative_output']) as stage:
+                        shutil.copy2(old_path, stage.path)
+                        if _sha(stage.path) != old['output_sha256']:
+                            raise ValueError('Earlier output changed while rebuilding')
+                    if _sha(job['source']) != job['source_sha256']:
+                        continue
+                    job.update(status='completed', output_sha256=old['output_sha256'], reused=True, error='')
+            _write(receipt_path, receipt)
     cancelled = False
     try:
         receipt['status'] = 'running';_write(receipt_path, receipt)
+        check_cancel(cancel_check)
         for index, job in enumerate(receipt['jobs'], 1):
             if job['status'] == 'completed':continue
             check_cancel(cancel_check)
@@ -105,9 +156,15 @@ def run_campaign(profile, sources, output_dir, package=True, cancel_check=None, 
             target = folder/job['relative_output']
             try:
                 if _sha(job['source']) != job['source_sha256']:raise ValueError('Source changed since this campaign started. Start a new export.')
+                if receipt.get('processing_signature') and receipt['processing_signature'] != _processing_signature(profile):
+                    raise ValueError('Brand resources changed during this campaign. Rebuild into a new delivery.')
                 job_profile = {**profile,'preset':job['preset'],'naming':target.stem.replace('{','{{').replace('}','}}'),'colors':[],'fonts':[],'logo':profile.get('logo','')}
                 result = run_project(job_profile, [Path(job['source'])], target.parent, False, cancel_check, progress, include_brand=False)
                 if not result.ok or not result.outputs:raise RuntimeError(str(result.details.get('failures', 'Export failed')))
+                if _sha(job['source']) != job['source_sha256']:
+                    raise ValueError('Source changed during processing. Start a new export using the current source.')
+                if receipt.get('processing_signature') and receipt['processing_signature'] != _processing_signature(profile):
+                    raise ValueError('Brand resources changed during processing. Rebuild into a new delivery.')
                 actual = result.outputs[0].resolve()
                 if not actual.is_relative_to(folder):raise RuntimeError('Unexpected export destination')
                 job.update(status='completed',relative_output=actual.relative_to(folder).as_posix(),output_sha256=_sha(actual),error='')

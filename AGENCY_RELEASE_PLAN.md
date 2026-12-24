@@ -74,6 +74,38 @@ original-application viewing. Marketing must describe these limits accurately.
 
 ## Release priorities and acceptance criteria
 
+Real source-engine checks on 13 November 2026 passed Office exports and legacy
+round trips, editable PDF imports, voice/transcript round trips, deterministic
+speech isolation, single-speaker detection and subtitle translation. All four
+installed natural voices and all 25 installed translation pairs passed runtime
+smoke checks. See [the validation record](REAL_ENGINE_VALIDATION.md) for evidence
+and limits; clean-install and packaged-runtime release gates remain open.
+
+### Connected delivery workflow
+
+Projects and reusable templates retain a delivery brief. **Preview exports**
+shows the brief, processing operations, planned output paths, size rules,
+verification limits and recovery actions. The brief is a human reference;
+it is not interpreted as automatic processing instructions.
+
+Delivery rules now include a combined output budget and an explicit option
+to block packaging when file or combined limits are exceeded. Budgets cover
+required deliverable files before ZIP packaging, excluding internal reports.
+Existing profiles retain warning-only limits. Checks additionally detect
+flattened transparency (an error for web/print outputs, a warning for JPEG
+social variants), lost audio streams and substantial duration changes.
+Campaign receipts reject sources changed during processing. Successful
+outputs remain verifiable and reusable when retrying failed deliveries.
+Rebuild changed sources creates a separate campaign and copies verified,
+unchanged outputs when the source fingerprint, profile, preset and output
+name match. Changed sources are processed again; profile changes invalidate
+reuse. Earlier receipts and review approvals stay attached to their version.
+
+Remaining milestones: client-defined export sets, measured content-aware
+encoding with regional quality checks, a unified project/review board,
+finer-grained recipe dependency tracking, and editable natural-language plans. The
+current work does not establish brand fidelity or replace visual approval.
+
 1. **Reliable everyday files.** Representative agency DOCX/PPTX/XLSX/PDF
    fixtures open without UI blocking; warm previews reuse the cache; originals
    keep identical hashes. Corrupt/protected files give useful errors. Include

@@ -44,10 +44,11 @@ class TkEventBridge:
         self._closed = False
         self._after_id: str | None = root.after(interval_ms, self._drain)
 
-    def post(self, callback: Callable[[], None]) -> bool:
+    def post(self, callback: Callable[[], None], *, defer: bool = False) -> bool:
+        """Use defer for native callbacks that must return before entering Tcl."""
         if self._closed:
             return False
-        if threading.current_thread() is threading.main_thread():
+        if not defer and threading.current_thread() is threading.main_thread():
             callback()
         else:
             self._events.put(callback)

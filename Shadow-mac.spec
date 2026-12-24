@@ -22,6 +22,11 @@ studio_datas, studio_binaries, studio_imports = collect_studio(
     include_model_data=os.environ.get("SHADOW_MAC_DOWNLOADABLE_MODELS") != "1",
 )
 
+# YuNet face detector used by the face blur workspace.
+face_blur_datas = [
+    (os.path.join('face_blur', 'models', 'face_detection_yunet_2023mar.onnx'), os.path.join('face_blur', 'models')),
+]
+
 asset_datas = [
     (path, 'assets')
     for path in glob.glob(os.path.join('assets', '*'))
@@ -45,6 +50,7 @@ a = Analysis(
     datas=[
         *studio_datas,
         *asset_datas,
+        *face_blur_datas,
         *font_datas,
     ],
     hiddenimports=[
@@ -57,6 +63,14 @@ a = Analysis(
         'PIL.ImageSequence',
         'PIL.AvifImagePlugin',
         'pillow_heif',
+        'cv2',
+        'face_blur',
+        'face_blur.core',
+        'face_blur_ui',
+        'crash_watch',
+        'qr_generator',
+        'qrcode',
+        'qrcode.image.pil',
         'customtkinter',
         'drag_drop',
         'converter',

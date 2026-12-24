@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,15 @@ from main import WebPCompressorApp
 
 
 class DragDropTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows native drop integration')
+    def test_posted_drops_in_native_message_pump(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name('native_drop_probe.py'))],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Native posted drops passed', result.stdout)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = WebPCompressorApp()
@@ -79,57 +89,86 @@ class DragDropTests(unittest.TestCase):
         self.assertNotIn("unknown.unsupported", selected_filenames)
         self.assertEqual(len(self.app.selected_files), 2)
 
-    def test_simulated_wm_dropfiles_message(self) -> None:
-        """Verify simulated WM_DROPFILES message processes without access violation."""
+    def test_ole_drop_is_delivered_from_tk_loop(self) -> None:
+        """A COM Drop() on the registered target reaches the app's handler."""
         if sys.platform != "win32":
             return
+        import _fake_dataobject
 
         received: list[list[str]] = []
-        # Rehook with custom callback for test
         drag_drop.hook_dropfiles(self.app, lambda files: received.append(files))
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-
-        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
-        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-        kernel32.GlobalLock.restype = ctypes.c_void_p
-        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-        kernel32.GlobalUnlock.restype = wintypes.BOOL
-        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        user32.SendMessageW.restype = wintypes.LPARAM
-
-        class DROPFILES(ctypes.Structure):
-            _fields_ = [
-                ("pFiles", wintypes.DWORD),
-                ("pt", wintypes.POINT),
-                ("fNC", wintypes.BOOL),
-                ("fWide", wintypes.BOOL),
-            ]
-
-        target = f"{self.img1}\x00\x00".encode("utf-16le")
-        df = DROPFILES()
-        df.pFiles = ctypes.sizeof(DROPFILES)
-        df.fWide = True
-
-        total_size = ctypes.sizeof(DROPFILES) + len(target)
-        h_mem = kernel32.GlobalAlloc(0x0042, total_size)
-        ptr = kernel32.GlobalLock(h_mem)
-        ctypes.memmove(ptr, ctypes.byref(df), ctypes.sizeof(DROPFILES))
-        ctypes.memmove(ptr + ctypes.sizeof(DROPFILES), target, len(target))
-        kernel32.GlobalUnlock(h_mem)
-
-        child_hwnd = self.app.winfo_id()
-        top_hwnd = user32.GetAncestor(child_hwnd, 2) or child_hwnd
-
-        user32.SendMessageW(top_hwnd, 0x0233, h_mem, 0)
-        self.app.update()
-
+        hwnd = drag_drop._toplevel_hwnd(self.app)
+        target = drag_drop._HOOKED_WINDOWS[hwnd]
+        enter, effect = _fake_dataobject.drop_onto(target, [str(self.img1)])
+        self.assertEqual((enter, effect), (drag_drop.DROPEFFECT_COPY, drag_drop.DROPEFFECT_COPY))
+        # Delivery happens on the next bridge tick, never inside the COM call.
+        self.assertEqual(received, [])
+        self.app.after(150, self.app.quit)
+        self.app.mainloop()
         self.assertEqual(len(received), 1)
         self.assertEqual(Path(received[0][0]), self.img1)
 
-        # Restore original hook
+        # A source without CF_HDROP (e.g. dragged text) is refused, not crashed.
+        source = _fake_dataobject.FakeDataObject([])
+        source._matches = lambda fmt: False
+        eff = wintypes.DWORD(1)
+        hr = target.vtbl.DragEnter(target.pointer, source.pointer, 0, drag_drop.POINTL(0, 0), ctypes.byref(eff))
+        self.assertEqual((hr, eff.value), (0, drag_drop.DROPEFFECT_NONE))
+        target.vtbl.DragLeave(target.pointer)
+
+        drag_drop.hook_dropfiles(self.app, self.app._on_drop_files)
+
+    def test_simulate_drop_uses_registered_target(self) -> None:
+        if sys.platform != "win32":
+            return
+        received: list[list[str]] = []
+        drag_drop.hook_dropfiles(self.app, lambda files: received.append(files))
+        self.assertTrue(drag_drop.simulate_drop(self.app, [str(self.img2)]))
+        self.app.after(150, self.app.quit)
+        self.app.mainloop()
+        self.assertEqual([Path(f[0]) for f in received], [self.img2])
+        drag_drop.hook_dropfiles(self.app, self.app._on_drop_files)
+
+    def test_no_window_procedure_is_subclassed(self) -> None:
+        """The crash guard: Tk's own WndProc must stay in place."""
+        if sys.platform != "win32":
+            return
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetWindowLongPtrW.restype = ctypes.c_void_p
+        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetClassLongPtrW.restype = ctypes.c_void_p
+        user32.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        hwnd = drag_drop._toplevel_hwnd(self.app)
+        # GWLP_WNDPROC (-4) equals GCLP_WNDPROC (-24) when nobody subclassed the window.
+        self.assertEqual(user32.GetWindowLongPtrW(hwnd, -4), user32.GetClassLongPtrW(hwnd, -24))
+
+
+    @unittest.skipUnless(os.environ.get("SHADOW_REAL_DRAG_TEST") == "1", "moves the real mouse; set SHADOW_REAL_DRAG_TEST=1")
+    def test_real_ole_drag_from_another_process(self) -> None:
+        """Explorer-style drag: a second process calls DoDragDrop and drops on us."""
+        import subprocess
+        received: list[list[str]] = []
+        drag_drop.hook_dropfiles(self.app, lambda files: received.append(files))
+        self.app.geometry("900x600+400+200")
+        self.app.deiconify()
+        self.app.lift()
+        self.app.attributes("-topmost", True)
+        self.app.update()
+        tx = self.app.winfo_rootx() + self.app.winfo_width() // 2
+        ty = self.app.winfo_rooty() + self.app.winfo_height() // 2
+        child = subprocess.Popen([sys.executable, str(Path(__file__).with_name("real_drag_source.py")), str(tx), str(ty), str(self.img1)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        import time
+        deadline = time.time() + 25
+        while child.poll() is None and time.time() < deadline:
+            self.app.update()
+            time.sleep(0.01)
+        for _ in range(40):
+            self.app.update()
+            time.sleep(0.02)
+        self.app.attributes("-topmost", False)
+        self.assertEqual(child.returncode, 0, child.stdout.read())
+        self.assertEqual([Path(f[0]) for f in received], [self.img1])
         drag_drop.hook_dropfiles(self.app, self.app._on_drop_files)
 
 

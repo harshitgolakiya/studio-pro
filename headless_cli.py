@@ -41,7 +41,7 @@ def _optional_int(value: object, enabled: bool) -> int | None:
 
 
 def _optional_float(value: object, enabled: bool) -> float | None:
-    if not enabled or value is None:
+    if not enabled or value is None or not str(value).strip():
         return None
     return float(str(value).strip())
 
